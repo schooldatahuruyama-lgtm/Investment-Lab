@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { rules } = require('../docs/setup/rules.json');
-const { CODE_CHARS } = require('../js/room.js');
+const { CODE_CHARS, STATE_MAX } = require('../js/room.js');
 
 test('決まりはルートで拒否し、必要な場所で個別に許可する', () => {
   assert.equal(rules['.read'], false);
@@ -36,4 +36,9 @@ test('商品の ID と種・月の整数条件は公開用ルールに合う', (
   for (const { id } of PRODUCTS) assert.match(id, pattern);
   for (const id of ['x_unknown', '']) assert.doesNotMatch(id, pattern);
   for (const key of ['seed', 'month']) assert.match(meta[key]['.validate'], /% 1 === 0/);
+});
+
+test('記録の文字数の上限は公開用ルールと合う', () => {
+  const rule = rules.rooms.$room.students.$no.state['.validate'];
+  assert.equal(STATE_MAX, Number(rule.match(/\.length <= (\d+)/)[1]));
 });

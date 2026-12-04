@@ -234,3 +234,22 @@ textarea { width: 100%; border: 1px solid #b9c2d0; border-radius: 10px; padding:
 .tablev > .table-toggle { min-height: 44px; }
 
 @media (max-width: 380px) { .clock .total { display: none; } }
+
+/* ---- 授業ルーム ---- */
+.field { display: grid; gap: 4px; }
+.field[hidden], .setup button[hidden] { display: none; }
+.input { width: 100%; min-height: 48px; border: 1px solid #b9c2d0; border-radius: 10px; padding: 6px 12px; font-size: 20px; background: #fff; }
+.input-code { font-size: 28px; letter-spacing: .3em; text-align: center; text-transform: uppercase; font-weight: 700; }
+.input-no { max-width: 7em; text-align: center; font-size: 24px; font-weight: 700; }
+.room-strip { background: var(--accent-soft); color: var(--accent); font-size: 16px; padding: 4px 16px; display: flex; gap: 6px 16px; flex-wrap: wrap; justify-content: center; }
+.wait { border: 1px dashed #9aa5b5; border-radius: 10px; padding: 10px 16px; font-size: 17px; color: var(--sub); max-width: 15em; text-align: center; }
+.t-main { max-width: 1180px; }
+.t-head { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; }
+.t-head .page-title { margin-right: auto; }
+.code-box { text-align: center; display: grid; gap: 4px; align-content: center; }
+.code-big { font-size: clamp(44px, 9vw, 84px); font-weight: 700; letter-spacing: .18em; line-height: 1.15; color: var(--accent); padding-left: .18em; }
+.seat-none { color: var(--sub); }
+.tbl .left { text-align: left; }
+.tbl th:first-child { white-space: nowrap; }
+button.linkish { white-space: nowrap; border: 0; background: none; color: var(--accent); font-weight: 700; text-decoration: underline; min-height: 44px; padding: 0 6px; }
+a.linkish { color: var(--accent); font-weight: 700; }

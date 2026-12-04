@@ -6,6 +6,7 @@
   var data = node ? require('./data.js') : root.InvestLab.data;
   var portfolio = node ? require('./portfolio.js') : root.InvestLab.portfolio;
   var store = node ? require('./store.js') : root.InvestLab.store;
+  var STATE_MAX = 200000;
   var CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
   function secureRandom() {
@@ -108,21 +109,31 @@
     };
   }
 
-  function newer(local, remote) {
+  function newer(local, remote, tie) {
     if (!remote) return 'local';
     if (!local) return 'remote';
     var difference = local.month - remote.month || local.trades - remote.trades || local.reflections - remote.reflections;
+    if (difference === 0) return tie || 'local';
     return difference < 0 ? 'remote' : 'local';
   }
 
+  function choose(local, remote) {
+    if (!remote) return 'local';
+    if (!local || !local.pending) return 'remote';
+    if (remote.updatedAt === local.syncedAt) return 'local';
+    return newer(summarize(local.state), summarize(remote.state), 'remote');
+  }
+
   var api = {
+    STATE_MAX: STATE_MAX,
     CODE_CHARS: CODE_CHARS, secureRandom: secureRandom, normalizeCode: normalizeCode, parseSeatNo: parseSeatNo,
     makeCode: function (random) { return randomText(CODE_CHARS, 6, random); },
     makeRoomId: function (random) { return randomText('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 20, random); },
     newMeta: newMeta, validateMeta: validateMeta, productIds: productIds, paths: paths, unpackState: unpackState,
     newState: function (meta) { return portfolio.newGame({ seed: meta.seed, months: meta.months, cash: meta.cash }); },
     packState: function (state, now) { return { state: JSON.stringify(state), updatedAt: now }; },
-    summarize: summarize, newer: newer, storeKey: function (room) { return 'investlab.room.' + room + '.v1'; }
+    summarize: summarize, newer: newer, choose: choose,
+    storeKey: function (room, no) { return 'investlab.room.' + room + '.' + no + '.v1'; }
   };
   if (node) module.exports = api;
   else root.InvestLab.room = api;

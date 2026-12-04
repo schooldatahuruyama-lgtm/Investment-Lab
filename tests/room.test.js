@@ -75,15 +75,28 @@ test('進み具合は月、取引数、ふり返り数の順で比べる', () =>
   }
 });
 
-test('ルームごとに保存場所を分ける', () => {
+test('ルームと出席番号ごとに保存場所を分ける', () => {
   const p = room.paths;
   assert.deepEqual([
     p.code('X'), p.meta('R'), p.seat('R', 1), p.seats('R'), p.student('R', 1),
     p.summary('R', 1), p.summaries('R'), p.teacherRoom('T', 'R'), p.teacherRooms('T'), p.room('R'),
-    room.storeKey('R')
+    room.storeKey('R', 1), room.storeKey('R', 2)
   ], [
     'codes/X', 'rooms/R/meta', 'rooms/R/seats/1', 'rooms/R/seats', 'rooms/R/students/1',
     'rooms/R/summary/1', 'rooms/R/summary', 'teacherRooms/T/R', 'teacherRooms/T', 'rooms/R',
-    'investlab.room.R.v1'
+    'investlab.room.R.1.v1', 'investlab.room.R.2.v1'
   ]);
+});
+
+test('端末とサーバーの記録を未送信の変更と同期時刻で選ぶ', () => {
+  const state = room.newState(meta);
+  const local = { state, pending: true, syncedAt: 1 };
+  const remote = { state, updatedAt: 2 };
+  assert.equal(room.choose(local, null), 'local');
+  assert.equal(room.choose(null, remote), 'remote');
+  assert.equal(room.choose({ ...local, pending: false, state: { ...state, month: 1 } }, remote), 'remote');
+  assert.equal(room.choose(local, { ...remote, updatedAt: 1 }), 'local');
+  assert.equal(room.choose(local, remote), 'remote');
+  assert.equal(room.choose({ ...local, state: { ...state, month: 1 } }, remote), 'local');
+  assert.equal(room.choose(local, { ...remote, state: { ...state, month: 1 } }), 'remote');
 });

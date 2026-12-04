@@ -1,13 +1,14 @@
 // アプリのファイルと読みこんだフォントを保存し、オフラインでも開けるようにする。
 'use strict';
 
-const VERSION = '2026-12-04-edf1f478d4';
+const VERSION = '2026-12-04-56ebf039ef';
 const CACHE_PREFIX = 'investlab-';
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 const FONT_CACHE = 'investlab-fonts-v1';
 const PRECACHE = [
   './',
   'index.html',
+  'teacher.html',
   'manifest.webmanifest',
   'assets/icon.svg',
   'assets/fonts/needed.json',
@@ -21,6 +22,11 @@ const PRECACHE = [
   'js/store.js',
   'js/chart.js',
   'js/format.js',
+  'js/cloud-config.js',
+  'js/room.js',
+  'js/cloud.js',
+  'js/session.js',
+  'js/teacher.js',
   'js/app.js'
 ];
 
@@ -28,16 +34,24 @@ function shouldSkipWaiting(registration) {
   return !registration?.active;
 }
 
-function isAppEntry(url, scope) {
+function appEntry(url, scope) {
   const target = new URL(url);
   const base = new URL(scope);
-  return target.origin === base.origin &&
-    (target.pathname === base.pathname || target.pathname === new URL('index.html', base).pathname);
+  if (target.origin !== base.origin) return null;
+  const index = new URL('index.html', base);
+  const teacher = new URL('teacher.html', base);
+  if (target.pathname === teacher.pathname) return teacher.href;
+  if (target.pathname === base.pathname || target.pathname === index.pathname) return index.href;
+  return null;
 }
 
-async function navigate(request, indexUrl) {
+function isAppEntry(url, scope) {
+  return appEntry(url, scope) !== null;
+}
+
+async function navigate(request, entryUrl) {
   const cache = await caches.open(CACHE_NAME);
-  return await cache.match(indexUrl) || fetch(request);
+  return await cache.match(entryUrl) || fetch(request);
 }
 
 async function cacheFont(cache, request) {
@@ -80,7 +94,6 @@ async function cacheNeededFonts(cache, scope) {
 
 if (typeof self !== 'undefined') {
   const scope = new URL(self.registration.scope);
-  const indexUrl = new URL('index.html', scope).href;
   const fontPath = new URL('assets/fonts/', scope).pathname;
   let fontPrefetch;
 
@@ -105,7 +118,8 @@ if (typeof self !== 'undefined') {
     if (request.method !== 'GET' || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
 
     if (request.mode === 'navigate') {
-      if (isAppEntry(url, scope)) event.respondWith(navigate(request, indexUrl));
+      const entry = appEntry(url, scope);
+      if (entry) event.respondWith(navigate(request, entry));
     } else if (url.pathname.startsWith(fontPath) && url.pathname.endsWith('.woff2')) {
       event.respondWith(caches.open(FONT_CACHE).then((cache) => cacheFont(cache, request)));
     } else {
@@ -144,4 +158,4 @@ if (typeof self !== 'undefined') {
   });
 }
 
-if (typeof module !== 'undefined') module.exports = { VERSION, PRECACHE, isAppEntry, shouldSkipWaiting };
+if (typeof module !== 'undefined') module.exports = { VERSION, PRECACHE, appEntry, isAppEntry, shouldSkipWaiting };

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const config = require('../js/config.js');
 const marketLib = require('../js/market.js');
 const portfolio = require('../js/portfolio.js');
-const { tradeMarks, checkOrder, newsMonths, warnings, canStart, shouldSave, resetOutcome, fontUrls } = require('../js/app.js')._test;
+const { tradeMarks, checkOrder, newsMonths, warnings, canStart, shouldSave, resetOutcome, fontUrls, joinInput, joinMessage, storageAction, storageRecordAction, syncNotice } = require('../js/app.js')._test;
 
 const productId = 'd_teiki';
 const market = marketLib.generateMarket(123, 12);
@@ -102,4 +102,61 @@ test('やり直しで保存済みの記録を削除できなければ、今の�
 test('保存できない状態でも、やり直して開始画面に進める', () => {
   assert.equal(resetOutcome({ cleared: false, storageWorking: false }), 'setup');
   assert.equal(resetOutcome({ cleared: true, storageWorking: false }), 'setup');
+});
+
+test('参加コードと出席番号の入力を正規化して確かめる', () => {
+  assert.deepEqual(joinInput(' ｋ７ｍ－４ｑｘ ', ' ０７ '), { code: 'K7M4QX', no: 7 });
+  assert.deepEqual(joinInput('K7M4QX', '99'), { code: 'K7M4QX', no: 99 });
+  for (const code of ['', 'ABC', 'IO0123']) {
+    assert.deepEqual(joinInput(code, '12'), { error: 'code' });
+  }
+  for (const no of ['', '0', '100', '-1', '8.5', '1e1']) {
+    assert.deepEqual(joinInput('K7M4QX', no), { error: 'no' });
+  }
+});
+
+test('参加時のエラーを生徒に伝える文に変える', () => {
+  assert.equal(joinMessage('code'), '参加コードが見つかりません。先生の画面のコードをたしかめてください。');
+  assert.equal(joinMessage('no'), '出席番号は 1 から 99 の数字で入れてください。');
+  assert.equal(joinMessage('taken'), 'この番号は、ほかの端末で使われています。番号をたしかめて、合っていたら先生に伝えてください。');
+  assert.equal(joinMessage('closed'), 'この授業ルームは、もう使えません。');
+  assert.equal(joinMessage('broken'), 'この番号の記録が読めません。先生に伝えてください。');
+  assert.equal(joinMessage('network'), '通信できません。つながってから、もう一度ためしてください。');
+});
+
+test('別のタブの変更は参加中のルームと番号に応じて扱う', () => {
+  const current = { room: 'R', no: 12 };
+  const currentKey = 'investlab.room.current.v1';
+  assert.equal(storageAction({ key: 'investlab.room.R.12.v1', newValue: '{}' }, current), 'reload');
+  for (const key of ['investlab.room.S.12.v1', 'investlab.room.R.13.v1', 'investlab.v1']) {
+    assert.equal(storageAction({ key, newValue: '{}' }, current), 'ignore');
+  }
+  assert.equal(storageAction({ key: currentKey, newValue: JSON.stringify(current) }, current), 'ignore');
+  for (const newValue of [null, '{}', '{', '{"room":"S","no":12}', '{"room":"R","no":13}']) {
+    assert.equal(storageAction({ key: currentKey, newValue }, current), 'left');
+  }
+  assert.equal(storageAction({ key: currentKey, newValue: null }, null), 'ignore');
+});
+
+test('送信の印だけ変わったら知らせの帯だけを更新する', () => {
+  const state = { month: 1, trades: [] };
+  assert.equal(storageRecordAction({ state: { ...state }, pending: false }, state), 'status');
+  assert.equal(storageRecordAction({ state: { ...state }, pending: true }, state), 'status');
+  assert.equal(storageRecordAction({ state: { ...state, month: 2 }, pending: true }, state), 'reload');
+  assert.equal(storageRecordAction(null, state), 'ignore');
+});
+
+test('送信状態と端末への保存可否に応じて知らせを出す', () => {
+  for (const [status, saved, memory] of [
+    ['sent', null, null],
+    ['pending', '通信できません。記録はこの端末に保存しています。つながったら送ります。',
+      '通信できず、この端末にも保存できません。この画面を閉じると、送っていない記録が消えます。つながるまで、この画面を開いたままにしてください。'],
+    ['toobig', '記録が大きくなり、先生に送れなくなりました。記録はこの端末に残っています。先生に伝えてください。',
+      '記録が大きくなり、先生に送れなくなりました。この端末にも保存できません。先生に伝えてください。'],
+    ['lost', '先生が席を空けました。もう一度、参加してください。',
+      '先生が席を空けました。もう一度、参加してください。']
+  ]) {
+    assert.equal(syncNotice({ status, memoryOnly: false }), saved);
+    assert.equal(syncNotice({ status, memoryOnly: true }), memory);
+  }
 });

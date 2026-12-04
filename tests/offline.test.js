@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readdirSync, readFileSync, statSync } = require('node:fs');
 const path = require('node:path');
+const { runInNewContext } = require('node:vm');
 const { VERSION, PRECACHE, isAppEntry, shouldSkipWaiting } = require('../sw.js');
 
 const root = path.resolve(__dirname, '..');
@@ -30,12 +31,12 @@ test('install では稼働中の版がないときだけ skipWaiting を呼ぶ',
 
 test('スコープ直下の入口だけをアプリのページとして扱う', () => {
   const scope = 'https://x.github.io/Investment-Lab/';
-  for (const file of ['', 'index.html', '?a=1', 'index.html#x']) {
+  for (const file of ['', 'index.html', '?a=1', 'index.html#x', 'teacher.html?demo=1#rooms']) {
     const url = new URL(file, scope);
     assert.equal(isAppEntry(url, scope), true, url.href);
   }
   for (const file of ['docs/mockups/phase1-mockup.html', 'docs/', '/other/', 'index.html.bak',
-    'https://other.github.io/Investment-Lab/']) {
+    'https://other.github.io/Investment-Lab/', 'https://other.github.io/Investment-Lab/teacher.html']) {
     const url = new URL(file, scope);
     assert.equal(isAppEntry(url, scope), false, url.href);
   }
@@ -136,4 +137,39 @@ test('フォント CSS が参照するファイルはすべて assets/fonts/ に
     assert.ok(file.startsWith('assets/fonts/'), file);
     assert.ok(isFile(file), file);
   }
+});
+
+test('先生のページと Phase 2a のスクリプトを事前キャッシュする', () => {
+  for (const file of ['teacher.html', 'js/cloud-config.js', 'js/room.js', 'js/cloud.js', 'js/session.js', 'js/teacher.js']) {
+    assert.ok(PRECACHE.includes(file), file);
+  }
+  for (const [, file] of read('teacher.html').matchAll(/<script src="([^"]+)"/g)) {
+    assert.ok(PRECACHE.includes(file), file);
+  }
+});
+
+test('オフラインの先生のページには先生の HTML を返し、他のホストは扱わない', async () => {
+  const scope = 'https://x.github.io/Investment-Lab/';
+  const pages = new Map(['index.html', 'teacher.html'].map((file) => [scope + file, read(file)]));
+  const handlers = {};
+  runInNewContext(read('sw.js'), {
+    URL,
+    self: {
+      registration: { scope },
+      addEventListener: (type, handler) => { handlers[type] = handler; }
+    },
+    caches: { open: async () => ({ match: (url) => pages.get(url) }) },
+    fetch: () => assert.fail('オフラインでは通信できない')
+  });
+  function navigation(url) {
+    let response;
+    handlers.fetch({
+      request: { url, method: 'GET', mode: 'navigate' },
+      respondWith: (value) => { response = value; }
+    });
+    return response;
+  }
+  assert.equal(await navigation(scope + 'teacher.html?demo=1#rooms'), read('teacher.html'));
+  assert.equal(await navigation(scope + '?demo=1'), read('index.html'));
+  assert.equal(navigation('https://other.github.io/Investment-Lab/teacher.html'), undefined);
 });

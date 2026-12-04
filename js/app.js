@@ -6,6 +6,26 @@
   var D = node ? require('./data.js') : root.InvestLab.data;
   var PF = node ? require('./portfolio.js') : root.InvestLab.portfolio;
 
+  var R = node ? require('./room.js') : root.InvestLab.room;
+  var S = node ? require('./session.js') : root.InvestLab.session;
+  var joinMessages = {
+    code: '参加コードが見つかりません。先生の画面のコードをたしかめてください。',
+    no: '出席番号は 1 から 99 の数字で入れてください。',
+    taken: 'この番号は、ほかの端末で使われています。番号をたしかめて、合っていたら先生に伝えてください。',
+    closed: 'この授業ルームは、もう使えません。',
+    broken: 'この番号の記録が読めません。先生に伝えてください。',
+    network: '通信できません。つながってから、もう一度ためしてください。'
+  };
+
+  function joinInput(codeText, noText) {
+    var code = R.normalizeCode(codeText), no = R.parseSeatNo(noText);
+    return !code ? { error: 'code' } : !no ? { error: 'no' } : { code: code, no: no };
+  }
+
+  function joinMessage(code) {
+    return Object.hasOwn(joinMessages, code) ? joinMessages[code] : '参加できません。もう一度ためしてください。';
+  }
+
   function tradeMarks(game, productId) {
     var months = new Map();
     game.trades.forEach(function (t) {
@@ -66,8 +86,43 @@
     })));
   }
 
+  function storageAction(event, current) {
+    if (!current) return 'ignore';
+    if (event.key === R.storeKey(current.room, current.no)) return 'reload';
+    if (event.key !== S.currentKey) return 'ignore';
+    try {
+      var next = JSON.parse(event.newValue);
+      if (next && next.room === current.room && next.no === current.no) return 'ignore';
+    } catch (error) {
+      return 'left';
+    }
+    return 'left';
+  }
+
+  function storageRecordAction(record, current) {
+    if (!record) return 'ignore';
+    return JSON.stringify(record.state) === JSON.stringify(current) ? 'status' : 'reload';
+  }
+
+  function syncNotice(options) {
+    if (options.status === 'pending') {
+      return options.memoryOnly
+        ? '通信できず、この端末にも保存できません。この画面を閉じると、送っていない記録が消えます。つながるまで、この画面を開いたままにしてください。'
+        : '通信できません。記録はこの端末に保存しています。つながったら送ります。';
+    }
+    if (options.status === 'toobig') {
+      return options.memoryOnly
+        ? '記録が大きくなり、先生に送れなくなりました。この端末にも保存できません。先生に伝えてください。'
+        : '記録が大きくなり、先生に送れなくなりました。記録はこの端末に残っています。先生に伝えてください。';
+    }
+    if (options.status === 'lost') return '先生が席を空けました。もう一度、参加してください。';
+    if (options.status === 'left') return 'ほかのタブで授業から出ました。読み込み直してください。';
+    return null;
+  }
+
   var api = { _test: { tradeMarks: tradeMarks, checkOrder: checkOrder, newsMonths: newsMonths, warnings: warnings,
-    canStart: canStart, shouldSave: shouldSave, resetOutcome: resetOutcome, fontUrls: fontUrls } };
+    canStart: canStart, shouldSave: shouldSave, resetOutcome: resetOutcome, fontUrls: fontUrls, joinInput: joinInput, joinMessage: joinMessage,
+    storageAction: storageAction, storageRecordAction: storageRecordAction, syncNotice: syncNotice } };
   if (node) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { app: api });
   if (typeof document === 'undefined') return;
@@ -92,20 +147,112 @@
   var yen = F.yen, price = F.price, signYen = F.signYen, monthLabel = F.monthLabel;
   var storage;
   try { storage = root.localStorage; } catch (e) { storage = null; }
-  var store = L.store.create(storage);
-  var loaded = store.load();
-  var broken = !!loaded.broken;
-  var clearFailed = false;
-  var unavailable = !!loaded.unavailable || (!broken && !store.available());
-  var game = loaded.state || null;
-  var hasSavedRecord = !!loaded.state;
-  var market = game ? MK.generateMarket(game.seed, game.months) : null;
+  var demo = new URLSearchParams(location.search).get('demo') === '1';
+  var cloud;
+  try {
+    if (demo && storage) {
+      cloud = L.cloud.createMemory({ storage: storage, authStorage: root.sessionStorage });
+    } else if (!demo && L.cloud.configured(L.cloudConfig)) {
+      cloud = L.cloud.createFirebase(L.cloudConfig);
+    }
+  } catch (error) {
+    // 授業用の保存領域を開けなくても、1 人ではじめる画面は使える。
+  }
+  var store, broken, clearFailed, unavailable, hasSavedRecord, soloState;
+  var game, market, classroom, sync, syncStatus;
+  var resumeFailed = false, joinError = '';
   var ui = { tab: 'home', productId: null, lesson: null, summary: false, dialog: null, newsFrom: 0, notice: '' };
-  resetNews();
+
+  function loadSolo(continueGame) {
+    store = L.store.create(storage);
+    var loaded = store.load();
+    broken = !!loaded.broken;
+    clearFailed = false;
+    unavailable = !!loaded.unavailable || (!broken && !store.available());
+    hasSavedRecord = !!loaded.state;
+    soloState = loaded.state || null;
+    if (continueGame && soloState) setGame(soloState);
+  }
+
+  function setGame(state) {
+    game = state;
+    market = MK.generateMarket(game.seed, game.months);
+    resetNews();
+  }
 
   function resetNews() { ui.newsFrom = game ? Math.max(0, game.month - 5) : 0; }
+
+  function lostSeat() { return !!sync && (syncStatus === 'lost' || syncStatus === 'left'); }
+  function waiting() { return classroom && classroom.meta.pace !== 'student'; }
+
+  function reportSync(active, status) {
+    if (active !== sync || syncStatus === 'left') return;
+    syncStatus = status;
+    if (lostSeat()) {
+      document.querySelectorAll('[data-room-action]').forEach(function (control) { control.disabled = true; });
+    }
+    updateNotices();
+  }
+
+  function flushRoom() {
+    var active = sync;
+    if (active && !lostSeat() && (syncStatus === 'pending' || active.status() === 'pending')) {
+      active.flush().then(function (status) { reportSync(active, status); });
+    }
+  }
+
+  function enterRoom(result) {
+    classroom = result;
+    setGame(result.state);
+    var options = {
+      room: result.room, no: result.no, storage: storage, meta: result.meta, locks: navigator.locks
+    };
+    if (result.localFailed) {
+      options.initial = { state: result.state, pending: result.pending, syncedAt: result.syncedAt };
+      options.memoryOnly = true;
+    }
+    sync = S.createSync(cloud, options);
+    syncStatus = result.pending ? sync.status() : '';
+    var active = sync;
+    if (result.pending && !result.offline) {
+      active.flush().then(function (status) { reportSync(active, status); });
+    }
+    navigate(game.tutorialDone ? 'home' : 'learn', game.tutorialDone ? null : { lesson: 0 });
+  }
+
+  function leaveRoom() {
+    if (!root.confirm('授業から出ますか？記録は残り、同じコードと番号でもどれます。')) return;
+    try { L.session.leave(storage); } catch (error) {
+      toast('この端末に保存した参加の印を消せませんでした。');
+      return;
+    }
+    classroom = sync = game = market = null;
+    resumeFailed = false;
+    joinError = '';
+    loadSolo(false);
+    navigate('home');
+  }
+
+  function withLatestState(action) {
+    var previous = game;
+    if (classroom) {
+      game = sync.latest(game);
+      if (game.month !== previous.month) resetNews();
+    }
+    return action(game !== previous);
+  }
+
   function save(next) {
+    if (lostSeat()) return false;
     game = next;
+    if (sync) {
+      var active = sync;
+      return active.save(next).then(function (result) {
+        reportSync(active, result.status);
+        return result.local;
+      });
+    }
+    soloState = next;
     var saved = shouldSave(clearFailed) && store.save(game);
     if (saved) hasSavedRecord = true;
     if (!saved && !unavailable) {
@@ -135,14 +282,26 @@
       unavailable = true;
       clearFailed = true;
     }
-    game = market = null;
+    game = market = soloState = null;
     navigate('home');
   }
   function restart() {
     if (root.confirm('今の記録は消えます。はじめからやり直しますか？')) clearGame();
   }
+  function recordAction(cls) {
+    return classroom ? button(cls, '授業から出る', leaveRoom) : button(cls, 'はじめからやり直す', restart);
+  }
+
+  function classroomAction(cls, label, click, disabled) {
+    var control = button(cls, label, click, disabled || lostSeat());
+    if (classroom) control.setAttribute('data-room-action', '');
+    return control;
+  }
+
   function finishTutorial(tab) {
-    if (!game.tutorialDone) save(Object.assign({}, game, { tutorialDone: true }));
+    withLatestState(function () {
+      if (!game.tutorialDone) save(Object.assign({}, game, { tutorialDone: true }));
+    });
     navigate(tab);
   }
 
@@ -238,7 +397,8 @@
           game.finished ? h('p', { class: 'notice finish-notice', text: 'シミュレーションは終わりました。' }) : null,
           game.finished
             ? button('btn btn-primary btn-big', 'まとめを見る', function () { navigate('home', { summary: true }); })
-            : button('btn btn-primary btn-big', '次の月へ進む', advance)
+            : waiting() ? h('div', { class: 'wait', text: '先生が月を進めるのを待っています' })
+              : classroomAction('btn btn-primary btn-big', '次の月へ進む', advance)
         ])
       ]),
       warnings(val).map(function (message) { return h('p', { class: 'notice', text: message }); }),
@@ -266,16 +426,25 @@
         })),
         h('p', { class: 'hint', style: 'margin-top:8px', text: '下の段は、買ったときとくらべた増減です。' })
       ] : [h('p', { class: 'empty', text: 'まだ何も持っていません。「マーケット」で商品を見てみよう。' })]),
-      h('div', {}, [button('btn btn-ghost', 'はじめからやり直す', restart)])
+      h('div', {}, [recordAction('btn btn-ghost')])
     ].flat();
   }
 
   function advance() {
-    save(PF.advance(game, market));
-    resetNews();
-    show(false);
-    document.querySelector('.hero button').focus();
-    toast(game.month + 'か月目になりました');
+    if (lostSeat() || waiting()) return;
+    var month = game.month;
+    withLatestState(function () {
+      if (game.month > month) {
+        show(false);
+        document.querySelector('.hero button').focus();
+        return;
+      }
+      save(PF.advance(game, market));
+      resetNews();
+      show(false);
+      document.querySelector('.hero button').focus();
+      toast(game.month + 'か月目になりました');
+    });
   }
 
   function marketView() {
@@ -328,8 +497,8 @@
             h('h1', { class: 'page-title', text: p.name }),
             h('div', {}, [h('span', { class: 'detail-price num', text: price(p, now) }), h('span', { class: 'row-sub', text: ' / 1' + p.unit + '　前の月から ' }), chg(MK.changePct(market, p.id, game.month - 1, game.month))])
           ]),
-          h('div', { class: 'btn-row' }, [button('btn btn-buy btn-big', '買う', function (e) { trade('buy', p, e.currentTarget); }, game.finished),
-            button('btn btn-sell btn-big', '売る', function (e) { trade('sell', p, e.currentTarget); }, game.finished || !hold)])
+          h('div', { class: 'btn-row' }, [classroomAction('btn btn-buy btn-big', '買う', function (e) { trade('buy', p, e.currentTarget); }, game.finished),
+            classroomAction('btn btn-sell btn-big', '売る', function (e) { trade('sell', p, e.currentTarget); }, game.finished || !hold)])
         ]),
         hold ? h('p', { style: 'margin-top:12px;border-top:1px solid var(--line);padding-top:12px' }, ['持っている数 ' + hold.qty + p.unit + '　平均の買値 ' + price(p, hold.avgCost) + '　増減 ' + signYen(hold.pnl) + ' ', chg(hold.pnlPct)]) : null
       ]),
@@ -409,8 +578,14 @@
         h('div', {}, [
           h('label', { class: 'field-label', for: reflectionId, text: 'ふり返り（予想とくらべてどうだった？ 次はどうする？）' }),
           reflection,
-          h('div', { class: 'btn-row', style: 'justify-content:flex-end;margin-top:6px' }, [button('btn', '保存する', function () {
-            var saved = save(PF.setReflection(game, t.no, reflection.value));
+          h('div', { class: 'btn-row', style: 'justify-content:flex-end;margin-top:6px' }, [classroomAction('btn', '保存する', async function () {
+            var active = sync;
+            var saved = await withLatestState(function (changed) {
+              var result = save(PF.setReflection(game, t.no, reflection.value));
+              if (changed) show(false);
+              return result;
+            });
+            if (active !== sync) return;
             toast(saved ? 'ふり返りを保存しました' : 'この端末には保存できませんでした。画面を閉じると消えます。');
           })])
         ])
@@ -426,7 +601,11 @@
       h('div', { class: 'lesson-list' }, D.TUTORIAL.map(function (l, i) {
         return h('button', { class: 'lesson-card', click: function () { navigate('learn', { lesson: i }); } }, [h('span', { class: 'lesson-no', text: String(i + 1) }), h('span', {}, [h('span', { class: 'row-name', text: l.title }), h('br'), h('span', { class: 'row-sub', text: l.lead })])]);
       })),
-      card('ことばの説明', null, [h('dl', { class: 'glossary' }, [].concat.apply([], D.GLOSSARY.map(function (g) { return [h('dt', { text: g.term }), h('dd', { text: g.desc })]; })))])
+      card('ことばの説明', null, [h('dl', { class: 'glossary' }, [].concat.apply([], D.GLOSSARY.map(function (g) { return [h('dt', { text: g.term }), h('dd', { text: g.desc })]; })))]),
+      classroom ? recordAction('btn btn-ghost') : button('btn btn-ghost', 'はじめの画面へ', function () {
+        game = market = null;
+        navigate('home');
+      })
     ];
   }
 
@@ -492,7 +671,7 @@
       h('div', { class: 'btn-row' }, [
         button('btn', 'ホームにもどる', function () { navigate('home'); }),
         button('btn', '記録を見る', function () { navigate('journal'); }),
-        button('btn btn-primary', 'はじめからやり直す', restart)
+        recordAction('btn btn-primary')
       ])
     ];
   }
@@ -501,24 +680,84 @@
     function choice(name, value, label, small, checked) {
       return h('label', { class: 'choice' }, [h('input', { type: 'radio', name: name, value: value, checked: checked }), h('span', {}, [label, small ? h('small', { text: small }) : null])]);
     }
+    function field(label, input, hint) {
+      return h('label', { class: 'field' }, [h('span', { class: 'field-label', text: label }), input,
+        hint ? h('span', { class: 'hint', text: hint }) : null]);
+    }
+    var locked = !cloud || resumeFailed;
+    var code = h('input', { class: 'input input-code', autocapitalize: 'characters', autocomplete: 'off', disabled: locked });
+    var no = h('input', { class: 'input input-no num', inputmode: 'numeric', autocomplete: 'off', disabled: locked });
+    var submit = h('button', { class: 'btn btn-primary btn-big', type: 'submit', text: '参加する', disabled: locked });
+    var errorBox = h('p', { class: 'error', role: 'alert', text: joinError, hidden: !joinError });
+    function showError(message) {
+      joinError = errorBox.textContent = message;
+      errorBox.hidden = !message;
+    }
+    var joinForm = h('form', { class: 'card', style: 'display:grid;gap:16px' }, [
+      h('h2', { text: '授業に参加する' }),
+      !cloud ? h('p', { class: 'notice', text: '授業ルームは、まだ準備ができていません。' }) : null,
+      field('参加コード（先生が見せる 6 文字）', code),
+      field('出席番号', no, '名前は入力しません。'),
+      errorBox,
+      resumeFailed ? button('btn', '授業から出る', leaveRoom) : submit
+    ]);
+    joinForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (submit.disabled) return;
+      var input = joinInput(code.value, no.value);
+      if (input.error) {
+        showError(joinMessage(input.error));
+        (input.error === 'code' ? code : no).focus();
+        return;
+      }
+      showError('');
+      code.disabled = no.disabled = submit.disabled = soloButton.disabled = true;
+      var start = joinForm.parentElement.querySelector('[data-solo-start]');
+      if (start) start.disabled = true;
+      try {
+        enterRoom(await L.session.join(cloud, { code: input.code, no: input.no, storage: storage }));
+      } catch (error) {
+        showError(joinMessage(error.code));
+        code.disabled = no.disabled = submit.disabled = soloButton.disabled = false;
+        if (start) start.disabled = !canStart(broken, clearFailed);
+      }
+    });
+
+    var soloButton = button('btn', soloState ? '続きから' : '期間と資金をえらぶ', function () {
+      if (soloState) {
+        setGame(soloState);
+        navigate(soloState.tutorialDone ? 'home' : 'learn', soloState.tutorialDone ? null : { lesson: 0 });
+        return;
+      }
+      soloButton.hidden = true;
+      soloChoices.hidden = false;
+      soloChoices.querySelector('input[name="period"]:checked').focus();
+    }, resumeFailed);
+    var startButton = button('btn btn-primary btn-big', 'はじめる', function () {
+      var months = Number(document.querySelector('input[name="period"]:checked').value);
+      var cash = Number(document.querySelector('input[name="cash"]:checked').value);
+      var next = PF.newGame({ seed: L.rng.randomSeed(), months: months, cash: cash });
+      setGame(next);
+      save(next);
+      navigate('learn', { lesson: 0 });
+    }, !canStart(broken, clearFailed));
+    startButton.setAttribute('data-solo-start', '');
+    var soloChoices = h('div', { class: 'field', hidden: true }, [
+      h('div', {}, [h('span', { class: 'field-label', text: '期間（1 回進めると 1 か月たちます）' }), h('div', { class: 'choices' }, C.PERIODS.map(function (months) { return choice('period', months, F.periodLabel(months), months + ' 回', months === C.DEFAULT_PERIOD); }))]),
+      h('div', {}, [h('span', { class: 'field-label', text: 'はじめの資金' }), h('div', { class: 'choices' }, C.CASHES.map(function (cash) { return choice('cash', cash, F.cashLabel(cash), null, cash === C.DEFAULT_CASH); }))]),
+      startButton
+    ]);
     return [h('div', { class: 'setup', style: 'display:grid;gap:16px' }, [
       h('h1', { class: 'page-title', text: '投資を体験してみよう' }),
-      h('p', { class: 'lead', text: '仮想のお金を使って、架空の市場で投資を体験します。ニュースを読み、理由を考えて決め、結果から学びましょう。' }),
       h('p', { class: 'notice', text: 'これは学習用のシミュレーションです。本物のお金は使いません。出てくる会社や商品は、すべて架空のものです。' }),
-      h('section', { class: 'card', style: 'display:grid;gap:16px' }, [
-        h('div', {}, [h('span', { class: 'field-label', text: '期間（1 回進めると 1 か月たちます）' }), h('div', { class: 'choices' }, C.PERIODS.map(function (months) { return choice('period', months, F.periodLabel(months), months + ' 回', months === C.DEFAULT_PERIOD); }))]),
-        h('div', {}, [h('span', { class: 'field-label', text: 'はじめの資金' }), h('div', { class: 'choices' }, C.CASHES.map(function (cash) { return choice('cash', cash, F.cashLabel(cash), null, cash === C.DEFAULT_CASH); }))]),
-        button('btn btn-primary btn-big', 'はじめる', function () {
-          var months = Number(document.querySelector('input[name="period"]:checked').value);
-          var cash = Number(document.querySelector('input[name="cash"]:checked').value);
-          var next = PF.newGame({ seed: L.rng.randomSeed(), months: months, cash: cash });
-          market = MK.generateMarket(next.seed, next.months);
-          save(next);
-          resetNews();
-          navigate('learn', { lesson: 0 });
-        }, !canStart(broken, clearFailed))
+      demo ? h('p', { class: 'notice', text: '練習用です。授業の記録は、この端末の中だけに保存されます。' }) : null,
+      joinForm,
+      h('section', { class: 'card', style: 'display:grid;gap:12px' }, [
+        h('h2', { text: '1 人ではじめる' }),
+        h('p', { class: 'hint', text: '授業とは別に、この端末だけで練習します。記録はこの端末の中だけに保存されます。' }),
+        soloButton, soloChoices
       ]),
-      h('p', { class: 'row-sub', text: '記録はこの端末の中だけに保存されます。名前や番号は入力しません。' })
+      h('p', { style: 'text-align:center' }, [h('a', { class: 'linkish', href: 'teacher.html' + (demo ? '?demo=1' : ''), rel: 'noopener', text: '先生の画面へ' })])
     ])];
   }
 
@@ -531,9 +770,10 @@
   ];
 
   function trade(side, p, opener) {
-    if (ui.dialog) return;
+    if (ui.dialog || lostSeat()) return;
     clearToast();
-    var dialog = { side: side, productId: p.id, no: PF.nextNo(game) };
+    var dialog = { side: side, productId: p.id, no: PF.nextNo(game), month: game.month };
+    dialog.close = close;
     ui.dialog = dialog;
     var buying = side === 'buy';
     var verb = buying ? '買う' : '売る';
@@ -577,6 +817,7 @@
     ]);
     var overlay = h('div', { class: 'overlay' }, [sheet]);
     var app = document.querySelector('.app');
+    if (classroom) confirm.setAttribute('data-room-action', '');
     overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
     overlay.addEventListener('input', update);
     overlay.addEventListener('keydown', handleKeys);
@@ -607,7 +848,7 @@
       amount.textContent = qty === null ? '―' : yen(MK.priceAt(market, p.id, game.month) * qty);
       cash.textContent = validAmount ? yen(preview.state.cash) : '―';
       counter.textContent = note.value.length + ' / ' + C.NOTE_MAX;
-      confirm.disabled = !checked.ok;
+      confirm.disabled = !checked.ok || lostSeat();
       error.textContent = checked.ok ? '' : F.errorText(checked.error, side);
       minus.disabled = max < 1 || qty === 1;
       plus.disabled = max < 1 || qty >= max;
@@ -623,23 +864,39 @@
       app.inert = false;
       opener.focus();
     }
-    function submit() {
-      if (ui.dialog !== dialog) return;
+    async function submit() {
+      if (ui.dialog !== dialog || lostSeat()) return;
       var form = input();
-      var order = { productId: dialog.productId, qty: PF.parseQty(form.qtyText), reasons: form.reasons, note: form.note, no: dialog.no };
-      var result = runOrder(dialog.side, game, market, order);
-      if (!result.ok) {
-        error.textContent = F.errorText(result.error, side);
-        return;
-      }
-      var saved = save(result.state);
+      var order;
+      var active = sync;
+      var saved = withLatestState(function () {
+        if (classroom && game.month !== dialog.month) {
+          close();
+          show(false);
+          toast('月が変わりました。もう一度たしかめてください。');
+          return;
+        }
+        order = {
+          productId: dialog.productId, qty: PF.parseQty(form.qtyText), reasons: form.reasons,
+          note: form.note, no: classroom ? PF.nextNo(game) : dialog.no
+        };
+        var result = runOrder(dialog.side, game, market, order);
+        if (!result.ok) {
+          error.textContent = F.errorText(result.error, side);
+          return;
+        }
+        return save(result.state);
+      });
+      if (saved === undefined) return;
       close();
       show(false);
       var replacement = document.querySelector('.detail-head .btn-' + side);
       if (replacement.disabled) replacement = document.querySelector('.detail-head .btn-buy');
       replacement.focus();
+      var local = await saved;
+      if (active !== sync) return;
       toast(p.name + 'を ' + order.qty.toLocaleString('ja-JP') + p.unit + (buying ? '買いました。' : '売りました。') +
-        (saved ? '理由は「記録」に残りました。' : 'この端末には保存できていません。'));
+        (local ? '理由は「記録」に残りました。' : 'この端末には保存できていません。'));
     }
     function handleKeys(e) {
       if (e.key === 'Escape') {
@@ -664,10 +921,18 @@
     var notices = document.querySelector('.app-notices');
     if (!notices) return;
     notices.replaceChildren();
+    if (classroom) {
+      var memoryOnly = sync.memoryOnly();
+      var message = syncNotice({ status: syncStatus, memoryOnly: memoryOnly });
+      if (message) notices.appendChild(h('p', { class: 'notice', role: 'status', text: message }));
+      if (memoryOnly) notices.appendChild(storageNotice());
+      return;
+    }
+    if (resumeFailed) return;
     if (clearFailed) {
       notices.appendChild(h('p', { class: 'notice', role: 'status', text: '記録を消せませんでした。このまま遊べますが、保存はされません。' }));
     } else if (unavailable) {
-      notices.appendChild(h('p', { class: 'notice', role: 'status', text: 'この端末では記録を保存できません。画面を閉じると、最初からになります。' }));
+      notices.appendChild(storageNotice());
     }
     if (!canStart(broken, clearFailed)) {
       notices.appendChild(h('div', { class: 'notice' }, [
@@ -675,6 +940,10 @@
         button('btn', '記録を消して、はじめから', clearGame)
       ]));
     }
+  }
+
+  function storageNotice() {
+    return h('p', { class: 'notice', role: 'status', text: 'この端末では記録を保存できません。画面を閉じると、最初からになります。' });
   }
 
   function focusHeading(heading, preventScroll) {
@@ -714,6 +983,10 @@
         ]) : null
       ]),
       h('div', { class: 'practice-wrap' }, [
+        classroom ? h('div', { class: 'room-strip' }, [
+          h('span', { text: classroom.meta.name }),
+          h('span', { class: 'num', text: '出席番号 ' + classroom.no + ' 番' })
+        ]) : null,
         h('div', { class: 'practice', text: '学習用です。本物のお金は使いません。' }),
         h('div', { class: 'app-notices' })
       ]),
@@ -739,5 +1012,57 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(drawCharts, 150);
   });
-  show(false);
+  root.addEventListener('storage', function (event) {
+    if (event.storageArea !== storage || !classroom || syncStatus === 'left') return;
+    if (sync.memoryOnly()) {
+      updateNotices();
+      return;
+    }
+    var action = storageAction(event, classroom);
+    if (action === 'left') {
+      syncStatus = 'left';
+      if (ui.dialog) ui.dialog.close();
+      show(false);
+    } else if (action === 'reload') {
+      var record = S.localRecord(storage, classroom.room, classroom.no, classroom.meta);
+      var recordAction = storageRecordAction(record, game);
+      if (recordAction === 'ignore') return;
+      if (!lostSeat()) syncStatus = S.recordStatus(record);
+      if (recordAction === 'status') {
+        updateNotices();
+        return;
+      }
+      if (ui.dialog) ui.dialog.close();
+      game = record.state;
+      resetNews();
+      show(false);
+      toast('ほかのタブで記録が変わりました。新しい記録を表示します。');
+    }
+  });
+  root.addEventListener('online', flushRoom);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') flushRoom();
+  });
+  root.setInterval(flushRoom, 30000);
+
+  async function startApp() {
+    try {
+      if (cloud) {
+        var result = await L.session.resume(cloud, { storage: storage });
+        if (result) {
+          enterRoom(result);
+          return;
+        }
+      } else if (storage && storage.getItem(S.currentKey)) {
+        resumeFailed = true;
+      }
+    } catch (error) {
+      resumeFailed = true;
+      joinError = joinMessage(error.code);
+    }
+    if (!resumeFailed) loadSolo(true);
+    show(false);
+  }
+
+  void startApp();
 })(typeof self !== 'undefined' ? self : this);
