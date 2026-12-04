@@ -3,12 +3,21 @@ const assert = require('node:assert/strict');
 const config = require('../js/config.js');
 const marketLib = require('../js/market.js');
 const portfolio = require('../js/portfolio.js');
-const { tradeMarks, checkOrder, newsMonths, warnings, canStart, shouldSave, resetOutcome } = require('../js/app.js')._test;
+const { tradeMarks, checkOrder, newsMonths, warnings, canStart, shouldSave, resetOutcome, fontUrls } = require('../js/app.js')._test;
 
 const productId = 'd_teiki';
 const market = marketLib.generateMarket(123, 12);
 const price = marketLib.priceAt(market, productId, 0);
 const newGame = (cash = price) => portfolio.newGame({ seed: 123, months: 12, cash });
+
+test('フォントの URL は assets/fonts/ の woff2 だけを重複なく集める', () => {
+  const font = 'assets/fonts/first.woff2';
+  const otherFont = 'assets/fonts/second.woff2';
+  const entries = [font, 'other/fonts/first.woff2', 'assets/fonts/first.woff', font, otherFont]
+    .map((name) => ({ name }));
+  assert.deepEqual(fontUrls(entries), [font, otherFont]);
+  assert.deepEqual(fontUrls([]), []);
+});
 
 test('チャートの取引印は商品と月でまとめ、同じ月の売買は「両」にする', () => {
   const game = {

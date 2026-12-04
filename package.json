@@ -4,6 +4,7 @@
   "private": true,
   "description": "Investment Lab: 中学生向け投資シミュレーション（Phase 1）",
   "scripts": {
-    "test": "node --test \"tests/*.test.js\""
+    "test": "node --test \"tests/*.test.js\"",
+    "stamp": "node tools/font-list.mjs && node tools/release-stamp.mjs"
   }
 }

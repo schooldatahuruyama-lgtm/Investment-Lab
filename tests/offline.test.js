@@ -1,0 +1,125 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readdirSync, readFileSync, statSync } = require('node:fs');
+const path = require('node:path');
+const { VERSION, PRECACHE, isAppEntry } = require('../sw.js');
+
+const root = path.resolve(__dirname, '..');
+const read = (file) => readFileSync(path.join(root, file), 'utf8');
+const isFile = (file) => statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile();
+
+test('VERSION に事前キャッシュの現在のハッシュが入っている', async () => {
+  const { stampHash } = await import('../tools/release-stamp.mjs');
+  assert.match(VERSION, /^\d{4}-\d{2}-\d{2}-[0-9a-f]{10}$/);
+  assert.equal(VERSION.slice(-10), stampHash(root, PRECACHE).slice(0, 10), 'npm run stamp を実行する');
+});
+
+test('スコープ直下の入口だけをアプリのページとして扱う', () => {
+  const scope = 'https://x.github.io/Investment-Lab/';
+  for (const file of ['', 'index.html', '?a=1', 'index.html#x']) {
+    const url = new URL(file, scope);
+    assert.equal(isAppEntry(url, scope), true, url.href);
+  }
+  for (const file of ['docs/mockups/phase1-mockup.html', 'docs/', '/other/', 'index.html.bak',
+    'https://other.github.io/Investment-Lab/']) {
+    const url = new URL(file, scope);
+    assert.equal(isAppEntry(url, scope), false, url.href);
+  }
+});
+
+test('キャッシュへの書きこみは install とフォントの保存だけで行う', () => {
+  const worker = read('sw.js');
+  const fontFunction = worker.match(/^async function cacheFont\([^\n]+\n[\s\S]*?^}/m)?.[0];
+  const install = worker.match(/self\.addEventListener\('install',[\s\S]*?^  \}\);/m)?.[0];
+  assert.ok(fontFunction);
+  assert.ok(install);
+  assert.match(fontFunction, /cache\.put\(/);
+  assert.match(install, /caches\.open\(CACHE_NAME\)[\s\S]*?cache\.addAll\(/);
+  assert.doesNotMatch(worker.replace(fontFunction, '').replace(install, ''), /\.\s*(?:put|addAll)\s*\(|\bcache\.add\s*\(/,
+    'キャッシュの書きこみ箇所を確認する');
+});
+
+test('事前キャッシュのファイルが存在する', () => {
+  assert.ok(PRECACHE.includes('./'));
+  for (const file of PRECACHE.filter((file) => file !== './')) {
+    assert.ok(isFile(file), file);
+  }
+});
+
+test('index.html が読むスクリプト、CSS、マニフェスト、アイコンを事前キャッシュする', () => {
+  const html = read('index.html');
+  const scripts = [...html.matchAll(/<script\s+src="([^"]+)"/g)];
+  const links = [...html.matchAll(/<link\s+rel="(stylesheet|manifest|icon)"\s+href="([^"]+)"/g)];
+  assert.ok(scripts.length > 0);
+  for (const rel of ['stylesheet', 'manifest', 'icon']) {
+    assert.ok(links.some((link) => link[1] === rel), rel);
+  }
+  assert.ok(PRECACHE.includes('index.html'));
+  for (const file of [...scripts.map((script) => script[1]), ...links.map((link) => link[2])]) {
+    assert.ok(PRECACHE.includes(file), file);
+  }
+});
+
+test('事前キャッシュは重複のない相対パスで、フォントファイルを含まない', () => {
+  assert.equal(new Set(PRECACHE).size, PRECACHE.length);
+  assert.ok(PRECACHE.includes('assets/fonts/needed.json'));
+  for (const file of PRECACHE) {
+    assert.doesNotMatch(file, /^\/|http|\.woff2$/i);
+  }
+});
+
+test('フォント一覧は現在の HTML と JavaScript から作った結果と一致する', async () => {
+  const { neededFiles } = await import('../tools/font-list.mjs');
+  const scripts = readdirSync(path.join(root, 'js'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'));
+  const texts = [read('index.html'), ...scripts.map((entry) => read('js/' + entry.name))];
+  const files = neededFiles(texts, read('css/fonts.css'));
+  assert.equal(read('assets/fonts/needed.json'), JSON.stringify({ files }) + '\n');
+});
+
+test('フォント一覧は存在するファイルだけを含み、両方の太さを全体より少ない数で保存する', () => {
+  const { files } = JSON.parse(read('assets/fonts/needed.json'));
+  assert.equal(new Set(files).size, files.length);
+  for (const file of files) assert.ok(isFile(file), file);
+  for (const weight of [400, 700]) {
+    assert.ok(files.some((file) => file.endsWith(`-${weight}-normal.woff2`)));
+  }
+  const allFonts = readdirSync(path.join(root, 'assets/fonts'))
+    .filter((file) => file.endsWith('.woff2'));
+  assert.ok(files.length < allFonts.length);
+});
+
+test('必要なフォントを単一、区間、ワイルドカードの Unicode 範囲から選ぶ', async () => {
+  const { neededFiles } = await import('../tools/font-list.mjs');
+  const css = `
+    @font-face { src: url(../assets/fonts/single.woff2); unicode-range: U+3042; }
+    @font-face { src: url('../assets/fonts/range.woff2'); unicode-range: U+3040-309F; }
+    @font-face { src: url("../assets/fonts/wildcard.woff2"); unicode-range: U+30??; }
+    @font-face { src: url(../assets/fonts/ascii.woff2); unicode-range: U+0020-007E; }
+    @font-face { src: url(../assets/fonts/amount.woff2); unicode-range: U+5186, U+FF19; }
+  `;
+  const required = ['assets/fonts/amount.woff2', 'assets/fonts/ascii.woff2'];
+  assert.deepEqual(neededFiles(['あ'], css), [
+    ...required, 'assets/fonts/range.woff2', 'assets/fonts/single.woff2', 'assets/fonts/wildcard.woff2'
+  ]);
+  assert.deepEqual(neededFiles(['ア'], css), [...required, 'assets/fonts/wildcard.woff2']);
+  assert.deepEqual(neededFiles(['ㇰ'], css), required);
+  assert.deepEqual(neededFiles([''], css), required);
+});
+
+test('マニフェストの起動 URL とスコープは相対パスで、アイコンが存在する', () => {
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(manifest.start_url, './');
+  assert.equal(manifest.scope, './');
+  assert.ok(isFile(manifest.icons[0].src), manifest.icons[0].src);
+});
+
+test('フォント CSS が参照するファイルはすべて assets/fonts/ に存在する', () => {
+  const urls = [...read('css/fonts.css').matchAll(/url\(\s*['"]?([^'"\s)]+)['"]?\s*\)/g)];
+  assert.ok(urls.length > 0);
+  for (const [, url] of urls) {
+    const file = path.posix.join('css', url);
+    assert.ok(file.startsWith('assets/fonts/'), file);
+    assert.ok(isFile(file), file);
+  }
+});

@@ -58,11 +58,35 @@
     return !options.cleared && options.storageWorking ? 'stay' : 'setup';
   }
 
+  function fontUrls(entries) {
+    return Array.from(new Set(entries.map(function (entry) {
+      return entry.name;
+    }).filter(function (url) {
+      return url.includes('assets/fonts/') && url.endsWith('.woff2');
+    })));
+  }
+
   var api = { _test: { tradeMarks: tradeMarks, checkOrder: checkOrder, newsMonths: newsMonths, warnings: warnings,
-    canStart: canStart, shouldSave: shouldSave, resetOutcome: resetOutcome } };
+    canStart: canStart, shouldSave: shouldSave, resetOutcome: resetOutcome, fontUrls: fontUrls } };
   if (node) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { app: api });
   if (typeof document === 'undefined') return;
+
+  if ('serviceWorker' in navigator &&
+      (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    root.addEventListener('load', async function () {
+      try {
+        await navigator.serviceWorker.register('sw.js');
+        var registration = await navigator.serviceWorker.ready;
+        registration.active.postMessage({ type: 'prefetch-fonts' });
+        await document.fonts.ready;
+        var urls = fontUrls(performance.getEntriesByType('resource'));
+        registration.active.postMessage({ type: 'cache-fonts', urls: urls });
+      } catch {
+        // 登録やフォントの保存に失敗しても、アプリはそのまま使える。
+      }
+    }, { once: true });
+  }
 
   var L = root.InvestLab, MK = L.market, CH = L.chart, F = L.format;
   var yen = F.yen, price = F.price, signYen = F.signYen, monthLabel = F.monthLabel;
