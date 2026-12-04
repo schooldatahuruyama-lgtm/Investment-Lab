@@ -1,0 +1,243 @@
+// 架空の市場を作る。種（seed）から、価格・ニュース・業績を毎回同じように作り直す。
+(function (root) {
+  'use strict';
+  var node = typeof module !== 'undefined' && module.exports;
+  var config = node ? require('./config.js') : root.InvestLab.config;
+  var data = node ? require('./data.js') : root.InvestLab.data;
+  var rngLib = node ? require('./rng.js') : root.InvestLab.rng;
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function roundTo(v, digits) { var p = Math.pow(10, digits || 0); return Math.round(v * p) / p; }
+
+  // ニュースのひな形が、ある商品をふつうならどれだけ動かすか（市場全体の分はふくめない）
+  function baseEffect(tpl, product, targetId) {
+    var e = tpl.effects || {};
+    var total = 0;
+    if (product.type === 'stock') {
+      if (e.sectors && e.sectors[product.sector]) total += e.sectors[product.sector];
+      if (e.self && targetId === product.id) total += e.self;
+    } else if (product.type === 'fund') {
+      // たくさんの会社を持っているので、業種や 1 社のニュースはうすまる
+      var sum = 0;
+      var count = Object.keys(data.SECTORS).length;
+      if (e.sectors) Object.keys(e.sectors).forEach(function (s) { sum += e.sectors[s]; });
+      if (e.self) sum += e.self;
+      total += (sum / count) * (product.fundWeight || 1);
+    }
+    if (e.types && e.types[product.type]) total += e.types[product.type];
+    return total;
+  }
+
+  function fill(text, name) { return text.split('{name}').join(name || ''); }
+
+  // seed: 種、months: 期間（月）。opts.debug が真なら、ニュースの効果も返す（テスト用）。
+  // opts.forced は Phase 2 用（{ 月: [ニュースの id] } で先生がニュースを起こす）。
+  function generateMarket(seed, months, opts) {
+    opts = opts || {};
+    var H = config.HISTORY;
+    var steps = H + months;          // 値動きの回数。価格は steps + 1 個
+    var stocks = data.PRODUCTS.filter(function (p) { return p.type === 'stock'; });
+
+    // --- ニュース ---
+    var rNews = rngLib.create(rngLib.derive(seed, 'news'));
+    var news = [];                   // news[i] = 月 (i - H) のニュース
+    var events = [];                 // events[i] = その月のニュースの効果
+    for (var i = 0; i <= steps; i++) {
+      var u = rNews.next();
+      var count = u < config.NEWS_COUNT_P[0] ? 0 : (u < config.NEWS_COUNT_P[0] + config.NEWS_COUNT_P[1] ? 1 : 2);
+      var chosen = [];
+      var forced = opts.forced && opts.forced[i - H];
+      if (forced) forced.forEach(function (id) {
+        var t = data.NEWS.filter(function (n) { return n.id === id; })[0];
+        if (t) chosen.push(t);
+      });
+      var guard = 0;
+      while (chosen.length < count && guard++ < 20) {
+        var tpl = rNews.pick(data.NEWS);
+        if (chosen.indexOf(tpl) === -1) chosen.push(tpl);
+      }
+      var items = [];
+      var evs = [];
+      chosen.forEach(function (tpl, j) {
+        var k = rNews.next() < config.REVERSE_P
+          ? rNews.range(-0.8, 0.1)                           // 出ない、または逆に動く
+          : rNews.range(config.EFFECT_MIN, config.EFFECT_MAX);
+        var target = tpl.target === 'stock' ? rNews.pick(stocks) : null;
+        var variant = rNews.int(0, tpl.title.length - 1);
+        var e = tpl.effects || {};
+        items.push({
+          key: (i - H) + '-' + j,
+          id: tpl.id,
+          month: i - H,
+          category: tpl.category,
+          title: fill(tpl.title[variant], target && target.name),
+          body: fill(tpl.body[rNews.int(0, tpl.body.length - 1)], target && target.name),
+          tags: {
+            market: !!e.market,
+            sectors: e.sectors ? Object.keys(e.sectors) : [],
+            types: e.types ? Object.keys(e.types) : [],
+            productId: target ? target.id : null
+          }
+        });
+        evs.push({ tpl: tpl, k: k, targetId: target ? target.id : null });
+      });
+      news.push(items);
+      events.push(evs);
+    }
+
+    // --- 金利（定期預金） ---
+    var rates = [config.RATE_START];
+    for (i = 0; i < steps; i++) {
+      var rate = rates[i];
+      events[i].forEach(function (ev) {
+        if (ev.tpl.effects.rate) rate += ev.tpl.effects.rate * Math.max(ev.k, 0);
+      });
+      rates.push(clamp(rate, config.RATE_MIN, config.RATE_MAX));
+    }
+
+    // --- 市場全体の動き ---
+    var rM = rngLib.create(rngLib.derive(seed, 'market'));
+    var marketMove = [];
+    for (i = 0; i < steps; i++) {
+      var m = rM.normal() * config.MARKET_SIGMA;
+      events[i].forEach(function (ev) { if (ev.tpl.effects.market) m += ev.tpl.effects.market * ev.k; });
+      marketMove.push(m);
+    }
+
+    // ニュースの効果は、長い目で見ると 0 になるようにならす（ニュースの多い業種だけが得や損をしないように）
+    var meanCount = config.NEWS_COUNT_P[1] + 2 * config.NEWS_COUNT_P[2];
+    var meanK = (1 - config.REVERSE_P) * (config.EFFECT_MIN + config.EFFECT_MAX) / 2 + config.REVERSE_P * (-0.35);
+    var perNews = meanCount * meanK / data.NEWS.length;
+    var marketBias = 0;
+    data.NEWS.forEach(function (tpl) { marketBias += (tpl.effects.market || 0) * perNews; });
+    function newsBias(p) {
+      var sum = 0;
+      data.NEWS.forEach(function (tpl) {
+        var own = baseEffect(tpl, p, p.id);
+        var other = baseEffect(tpl, p, null);
+        sum += tpl.target === 'stock' && p.type === 'stock' ? other + (own - other) / stocks.length : own;
+      });
+      return sum * perNews + p.beta * marketBias;
+    }
+
+    // --- 商品ごとの価格と業績 ---
+    var prices = {};
+    var earnings = {};
+    data.PRODUCTS.forEach(function (p) {
+      var r = rngLib.create(rngLib.derive(seed, 'p:' + p.id));
+      var logs = [0];
+      var g = 0;                      // 業績の隠れた値（ゆっくり変わる）
+      var reports = [];
+      var bias = newsBias(p);
+      for (var i = 0; i <= steps; i++) {
+        if (p.type === 'stock') {
+          g = 0.9 * g + r.normal() * 0.01;
+          var month = i - H;
+          if (((month % 3) + 3) % 3 === 0) {
+            var pct = roundTo(3 + g * 300 + r.normal() * 1.5, 1);
+            reports.push({ month: month, growthPct: pct, label: pct >= 7 ? '好調' : (pct <= -1 ? '不調' : 'ふつう') });
+          }
+        }
+        if (i === steps) break;
+        var ret;
+        if (p.type === 'deposit') {
+          ret = Math.log(1 + rates[i] / 12);
+        } else {
+          var sig = p.idio / Math.sqrt(12);
+          ret = p.mu / 12 - (sig * sig) / 2 - bias + p.beta * marketMove[i] + sig * r.normal();
+          if (p.type === 'stock') ret += g * 0.25;
+          if (p.type === 'crypto' && r.next() < 0.06) ret += r.normal() * 0.3; // まれな急な上下
+          events[i].forEach(function (ev) { ret += baseEffect(ev.tpl, p, ev.targetId) * ev.k; });
+          ret = clamp(ret, -1.2, 1.2);
+        }
+        logs.push(logs[i] + ret);
+      }
+      // 開始の月（月 0）の価格が、決めたはじめの価格になるようにそろえる
+      var list = [];
+      for (i = 0; i <= steps; i++) {
+        var v = p.start * Math.exp(logs[i] - logs[H]);
+        v = Math.max(config.PRICE_FLOOR, roundTo(v, p.digits || 0));
+        list.push(v);
+      }
+      if (p.type === 'deposit') for (i = 1; i <= steps; i++) list[i] = Math.max(list[i], list[i - 1]);
+      prices[p.id] = list;
+      if (p.type === 'stock') earnings[p.id] = reports;
+    });
+
+    var market = { seed: seed, months: months, history: H, prices: prices, news: news, earnings: earnings, rates: rates };
+    if (opts.debug) {
+      market.debug = events.map(function (evs, i) {
+        return evs.map(function (ev) { return { month: i - H, id: ev.tpl.id, k: ev.k, targetId: ev.targetId, tpl: ev.tpl }; });
+      });
+    }
+    return market;
+  }
+
+  // 月（-history 〜 months）の価格
+  function priceAt(market, id, month) {
+    var list = market.prices[id];
+    if (!list) return null;
+    var i = clamp(month + market.history, 0, list.length - 1);
+    return list[i];
+  }
+
+  function changePct(market, id, fromMonth, toMonth) {
+    var a = priceAt(market, id, fromMonth);
+    var b = priceAt(market, id, toMonth);
+    if (!a) return 0;
+    return (b / a - 1) * 100;
+  }
+
+  // from 〜 to の月の価格の列（グラフ用）
+  function series(market, id, fromMonth, toMonth) {
+    var out = [];
+    for (var m = Math.max(fromMonth, -market.history); m <= Math.min(toMonth, market.months); m++) {
+      out.push({ month: m, value: priceAt(market, id, m) });
+    }
+    return out;
+  }
+
+  // ある月のニュース
+  function newsAt(market, month) {
+    return market.news[month + market.history] || [];
+  }
+
+  // その月までに出たニュース（新しい順）。先の月のものは返さない。
+  function newsUpTo(market, uptoMonth, fromMonth) {
+    var out = [];
+    var from = fromMonth === undefined ? -market.history : fromMonth;
+    for (var m = Math.min(uptoMonth, market.months); m >= from; m--) out = out.concat(newsAt(market, m));
+    return out;
+  }
+
+  function related(item, product) {
+    var t = item.tags;
+    if (t.productId) return t.productId === product.id;
+    if (t.types.indexOf(product.type) !== -1) return true;
+    if (product.type === 'stock') return t.market || t.sectors.indexOf(product.sector) !== -1;
+    if (product.type === 'fund') return t.market;
+    return false;
+  }
+
+  // 商品に関係するニュース（新しい順）
+  function newsFor(market, productId, uptoMonth) {
+    var p = data.product(productId);
+    if (!p) return [];
+    return newsUpTo(market, uptoMonth).filter(function (item) { return related(item, p); });
+  }
+
+  // その月までに出た、いちばん新しい業績
+  function latestEarnings(market, productId, uptoMonth) {
+    var list = market.earnings[productId] || [];
+    var found = null;
+    list.forEach(function (r) { if (r.month <= uptoMonth) found = r; });
+    return found;
+  }
+
+  var api = {
+    generateMarket: generateMarket, baseEffect: baseEffect, priceAt: priceAt, changePct: changePct,
+    series: series, newsAt: newsAt, newsUpTo: newsUpTo, newsFor: newsFor, latestEarnings: latestEarnings
+  };
+  if (node) module.exports = api;
+  else root.InvestLab = Object.assign(root.InvestLab || {}, { market: api });
+})(typeof self !== 'undefined' ? self : this);

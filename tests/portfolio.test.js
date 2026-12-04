@@ -1,0 +1,144 @@
+// 売買・評価・保存の確認
+const test = require('node:test');
+const assert = require('node:assert');
+const config = require('../js/config.js');
+const market = require('../js/market.js');
+const pf = require('../js/portfolio.js');
+const store = require('../js/store.js');
+
+const M = market.generateMarket(2024, 12);
+const fresh = () => pf.newGame({ seed: 2024, months: 12, cash: 1000000 });
+const order = (o) => Object.assign({ productId: 's_aozora', qty: 10, reasons: ['growth'], note: '' }, o);
+
+test('買うと現金が減り、総資産は変わらない。元の状態は変わらない', () => {
+  const s0 = fresh();
+  const r = pf.buy(s0, M, order());
+  assert.ok(r.ok);
+  assert.strictEqual(r.state.cash, 1000000 - 18000);
+  assert.strictEqual(pf.valuation(r.state, M).total, 1000000);
+  assert.strictEqual(s0.cash, 1000000);
+  assert.deepStrictEqual(s0.holdings, {});
+  assert.strictEqual(r.state.trades[0].no, 1);
+});
+
+test('平均の買値と、全部売ると保有から消えること', () => {
+  let s = pf.buy(fresh(), M, order()).state;
+  s = pf.advance(s, M);
+  const p1 = market.priceAt(M, 's_aozora', 1);
+  s = pf.buy(s, M, order({ qty: 30 })).state;
+  assert.ok(Math.abs(s.holdings.s_aozora.avgCost - (1800 * 10 + p1 * 30) / 40) < 1e-9);
+  const before = pf.valuation(s, M).total;
+  const r = pf.sell(s, M, order({ qty: 40, reasons: ['living'] }));
+  assert.ok(r.ok);
+  assert.strictEqual(r.state.holdings.s_aozora, undefined);
+  assert.strictEqual(pf.valuation(r.state, M).total, before);
+  assert.strictEqual(r.state.cash, before);
+});
+
+test('できない売買は状態を変えず、理由を返す', () => {
+  const s = fresh();
+  const e = (o, fn) => (fn || pf.buy)(s, M, order(o)).error;
+  assert.strictEqual(e({ qty: 100000 }), 'cash');
+  assert.strictEqual(e({ qty: 0 }), 'qty');
+  assert.strictEqual(e({ qty: -1 }), 'qty');
+  assert.strictEqual(e({ qty: 1.5 }), 'qty');
+  assert.strictEqual(e({ qty: NaN }), 'qty');
+  assert.strictEqual(e({ qty: '10' }), 'qty');
+  assert.strictEqual(e({ productId: 'nope' }), 'product');
+  assert.strictEqual(e({ reasons: [] }), 'reason');
+  assert.strictEqual(e({ reasons: ['bogus'] }), 'reason');
+  assert.strictEqual(e({ reasons: ['other'], note: '  ' }), 'note');
+  assert.strictEqual(e({ note: 'あ'.repeat(config.NOTE_MAX + 1) }), 'note');
+  assert.strictEqual(e({}, pf.sell), 'holding');
+  assert.ok(pf.buy(s, M, order({ reasons: ['other'], note: '先生の話を聞いて' })).ok);
+  assert.ok(pf.buy(s, M, order({ note: 'あ'.repeat(config.NOTE_MAX) })).ok);
+});
+
+test('同じ番号の取引は二重に入らない', () => {
+  const r1 = pf.buy(fresh(), M, order({ no: 1 }));
+  const r2 = pf.buy(r1.state, M, order({ no: 1 }));
+  assert.strictEqual(r2.error, 'duplicate');
+  assert.strictEqual(pf.nextNo(r1.state), 2);
+});
+
+test('月は期間をこえず、終了後は売買できない', () => {
+  let s = pf.buy(fresh(), M, order()).state;
+  for (let i = 0; i < 20; i++) s = pf.advance(s, M);
+  assert.strictEqual(s.month, 12);
+  assert.strictEqual(s.finished, true);
+  assert.strictEqual(s.assetHistory.length, 13);
+  assert.strictEqual(pf.buy(s, M, order()).error, 'finished');
+  assert.strictEqual(pf.sell(s, M, order()).error, 'finished');
+  assert.deepStrictEqual(store.validate(s), []);
+});
+
+test('どんな順で売買しても、現金と保有数は負にならない', () => {
+  const rng = require('../js/rng.js').create(1);
+  const data = require('../js/data.js');
+  let s = fresh();
+  for (let i = 0; i < 400; i++) {
+    const o = order({ productId: rng.pick(data.PRODUCTS).id, qty: rng.int(1, 300) });
+    const r = (rng.next() < 0.5 ? pf.buy : pf.sell)(s, M, o);
+    if (r.ok) s = r.state;
+    if (i % 40 === 39) s = pf.advance(s, M);
+    assert.ok(s.cash >= 0);
+    Object.values(s.holdings).forEach(h => assert.ok(h.qty > 0));
+  }
+  assert.deepStrictEqual(store.validate(s), []);
+});
+
+test('数量の文字: 全角・カンマを受け、だめなものは null', () => {
+  assert.strictEqual(pf.parseQty('１２'), 12);
+  assert.strictEqual(pf.parseQty(' 1,000 '), 1000);
+  ['', '0', '-1', '1.5', 'abc', '１０株', '99999999999999999999', '1e3'].forEach(t => assert.strictEqual(pf.parseQty(t), null, t));
+});
+
+test('買える最大の数量、評価、集中度、その後の値動き、ふり返り', () => {
+  let s = fresh();
+  const n = pf.maxBuy(s, M, 'x_union');
+  assert.ok(pf.buy(s, M, order({ productId: 'x_union', qty: n })).ok);
+  assert.strictEqual(pf.buy(s, M, order({ productId: 'x_union', qty: n + 1 })).error, 'cash');
+  s = pf.buy(s, M, order({ qty: 100 })).state;
+  s = pf.advance(s, M);
+  const v = pf.valuation(s, M);
+  assert.strictEqual(v.items.length, 1);
+  assert.strictEqual(v.byType[0].type, 'stock');
+  assert.ok(Math.abs(v.maxShare + v.cashShare - 1) < 1e-9);
+  assert.strictEqual(v.total, s.assetHistory[1]);
+  const out = pf.tradeOutcome(s, M, s.trades[0]);
+  assert.ok(Math.abs(out.changePct - market.changePct(M, 's_aozora', 0, 1)) < 1e-9);
+  assert.strictEqual(out.monthsPassed, 1);
+  const s2 = pf.setReflection(s, 1, '<b>思ったより下がった</b>');
+  assert.strictEqual(s2.trades[0].reflection, '<b>思ったより下がった</b>');
+  assert.strictEqual(s.trades[0].reflection, '');
+  assert.strictEqual(pf.setReflection(s, 1, 'あ'.repeat(201)), s);
+  assert.strictEqual(pf.reasonCounts(s).find(r => r.id === 'growth').count, 1);
+});
+
+test('保存: 読み書き、こわれたデータ、使えない保存先', () => {
+  const mem = {};
+  const st = store.create({ getItem: k => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = v; }, removeItem: k => { delete mem[k]; } });
+  assert.ok(st.available());
+  assert.deepStrictEqual(st.load(), { empty: true });
+  const s = pf.advance(pf.buy(fresh(), M, order()).state, M);
+  assert.ok(st.save(s));
+  assert.deepStrictEqual(st.load().state, s);
+  mem[config.STORE_KEY] = '{こわれた';
+  assert.deepStrictEqual(st.load(), { broken: true });
+  const bad = (change) => { const c = JSON.parse(JSON.stringify(s)); change(c); return store.validate(c).length > 0; };
+  assert.ok(bad(c => { c.cash = -1; }));
+  assert.ok(bad(c => { c.month = 13; }));
+  assert.ok(bad(c => { c.months = 7; }));
+  assert.ok(bad(c => { c.holdings.nope = { qty: 1, avgCost: 1 }; }));
+  assert.ok(bad(c => { c.holdings.s_aozora.qty = -3; }));
+  assert.ok(bad(c => { c.trades.push(c.trades[0]); }));
+  assert.ok(bad(c => { c.assetHistory.push(1); }));
+  assert.ok(bad(c => { c.v = 2; }));
+  assert.ok(store.validate(null).length > 0);
+  st.clear();
+  assert.deepStrictEqual(st.load(), { empty: true });
+  const dead = store.create({ getItem() { throw new Error('x'); }, setItem() { throw new Error('x'); }, removeItem() { throw new Error('x'); } });
+  assert.strictEqual(dead.available(), false);
+  assert.strictEqual(dead.save(s), false);
+  assert.ok(dead.load().empty);
+});

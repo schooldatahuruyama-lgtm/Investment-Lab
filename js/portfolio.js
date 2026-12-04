@@ -1,0 +1,204 @@
+// 売買・評価・月の進行。どの関数も元の状態を変えず、新しい状態を返す。
+(function (root) {
+  'use strict';
+  var node = typeof module !== 'undefined' && module.exports;
+  var config = node ? require('./config.js') : root.InvestLab.config;
+  var data = node ? require('./data.js') : root.InvestLab.data;
+  var marketLib = node ? require('./market.js') : root.InvestLab.market;
+
+  function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
+  function yen(v) { return Math.round(v); }
+
+  function newGame(opts) {
+    return {
+      v: 1,
+      seed: opts.seed >>> 0,
+      months: opts.months,
+      month: 0,
+      startCash: opts.cash,
+      cash: opts.cash,
+      holdings: {},
+      trades: [],
+      assetHistory: [opts.cash],
+      tutorialDone: false,
+      finished: false
+    };
+  }
+
+  // 数量の文字を数にする。全角数字とカンマを受ける。だめなら null。
+  function parseQty(text) {
+    if (typeof text === 'number') text = String(text);
+    if (typeof text !== 'string') return null;
+    var s = text.trim().replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[,，]/g, '');
+    if (!/^\d+$/.test(s)) return null;
+    var n = Number(s);
+    if (!Number.isSafeInteger(n) || n <= 0 || n > config.MAX_QTY) return null;
+    return n;
+  }
+
+  function nextNo(state) {
+    var max = 0;
+    state.trades.forEach(function (t) { if (t.no > max) max = t.no; });
+    return max + 1;
+  }
+
+  // 売買に共通の確認。問題があればエラーのコードを返す。
+  function check(state, order) {
+    if (state.finished) return 'finished';
+    var p = data.product(order.productId);
+    if (!p) return 'product';
+    if (!Number.isSafeInteger(order.qty) || order.qty <= 0 || order.qty > config.MAX_QTY) return 'qty';
+    var reasons = order.reasons;
+    if (!Array.isArray(reasons) || reasons.length === 0) return 'reason';
+    var known = data.REASONS.map(function (r) { return r.id; });
+    for (var i = 0; i < reasons.length; i++) if (known.indexOf(reasons[i]) === -1) return 'reason';
+    var note = order.note === undefined || order.note === null ? '' : order.note;
+    if (typeof note !== 'string' || note.length > config.NOTE_MAX) return 'note';
+    if (reasons.indexOf('other') !== -1 && note.trim() === '') return 'note';
+    if (order.no !== undefined && state.trades.some(function (t) { return t.no === order.no; })) return 'duplicate';
+    return null;
+  }
+
+  function record(state, side, order, price) {
+    state.trades.push({
+      no: order.no !== undefined ? order.no : nextNo(state),
+      month: state.month,
+      side: side,
+      productId: order.productId,
+      qty: order.qty,
+      price: price,
+      reasons: order.reasons.slice(),
+      note: (order.note || '').trim(),
+      reflection: ''
+    });
+  }
+
+  // order: { productId, qty, reasons: [id], note, no }
+  function buy(state, market, order) {
+    var error = check(state, order);
+    if (error) return { ok: false, error: error };
+    var price = marketLib.priceAt(market, order.productId, state.month);
+    var cost = yen(price * order.qty);
+    if (cost > state.cash) return { ok: false, error: 'cash' };
+    var next = clone(state);
+    var h = next.holdings[order.productId] || { qty: 0, avgCost: 0 };
+    h.avgCost = (h.avgCost * h.qty + price * order.qty) / (h.qty + order.qty);
+    h.qty += order.qty;
+    next.holdings[order.productId] = h;
+    next.cash -= cost;
+    record(next, 'buy', order, price);
+    return { ok: true, state: next };
+  }
+
+  function sell(state, market, order) {
+    var error = check(state, order);
+    if (error) return { ok: false, error: error };
+    var h = state.holdings[order.productId];
+    if (!h || h.qty < order.qty) return { ok: false, error: 'holding' };
+    var price = marketLib.priceAt(market, order.productId, state.month);
+    var next = clone(state);
+    var nh = next.holdings[order.productId];
+    nh.qty -= order.qty;
+    if (nh.qty === 0) delete next.holdings[order.productId];
+    next.cash += yen(price * order.qty);
+    record(next, 'sell', order, price);
+    return { ok: true, state: next };
+  }
+
+  // 今の月で買える最大の数量
+  function maxBuy(state, market, productId) {
+    var price = marketLib.priceAt(market, productId, state.month);
+    if (!price) return 0;
+    var n = Math.floor(state.cash / price);
+    while (n > 0 && yen(price * n) > state.cash) n--;
+    return Math.min(n, config.MAX_QTY);
+  }
+
+  function valuation(state, market, month) {
+    var m = month === undefined ? state.month : month;
+    var items = [];
+    var total = state.cash;
+    Object.keys(state.holdings).forEach(function (id) {
+      var h = state.holdings[id];
+      var price = marketLib.priceAt(market, id, m);
+      var value = yen(price * h.qty);
+      total += value;
+      items.push({
+        productId: id, qty: h.qty, avgCost: h.avgCost, price: price, value: value,
+        pnl: yen((price - h.avgCost) * h.qty),
+        pnlPct: h.avgCost > 0 ? (price / h.avgCost - 1) * 100 : 0
+      });
+    });
+    var order = data.PRODUCTS.map(function (p) { return p.id; });
+    items.sort(function (a, b) { return order.indexOf(a.productId) - order.indexOf(b.productId); });
+    var byType = [];
+    data.TYPES.forEach(function (t) {
+      var value = 0;
+      items.forEach(function (it) { if (data.product(it.productId).type === t.id) value += it.value; });
+      if (value > 0) byType.push({ type: t.id, name: t.name, color: t.color, value: value, share: total > 0 ? value / total : 0 });
+    });
+    var maxItem = null;
+    items.forEach(function (it) { if (!maxItem || it.value > maxItem.value) maxItem = it; });
+    return {
+      total: total,
+      cash: state.cash,
+      cashShare: total > 0 ? state.cash / total : 0,
+      items: items,
+      byType: byType,
+      pnl: total - state.startCash,
+      returnPct: (total / state.startCash - 1) * 100,
+      maxShare: maxItem && total > 0 ? maxItem.value / total : 0,
+      maxProductId: maxItem ? maxItem.productId : null
+    };
+  }
+
+  // 月を 1 つ進める。最後の月に着いたら終了にする。
+  function advance(state, market) {
+    if (state.finished || state.month >= state.months) {
+      if (state.finished) return state;
+      var done = clone(state);
+      done.finished = true;
+      return done;
+    }
+    var next = clone(state);
+    next.month += 1;
+    next.assetHistory[next.month] = valuation(next, market).total;
+    if (next.month >= next.months) next.finished = true;
+    return next;
+  }
+
+  // 取引のあと、価格がどう動いたか
+  function tradeOutcome(state, market, trade) {
+    var now = marketLib.priceAt(market, trade.productId, state.month);
+    return {
+      thenPrice: trade.price,
+      nowPrice: now,
+      changePct: trade.price > 0 ? (now / trade.price - 1) * 100 : 0,
+      monthsPassed: state.month - trade.month
+    };
+  }
+
+  function setReflection(state, no, text) {
+    if (typeof text !== 'string' || text.length > config.NOTE_MAX) return state;
+    var next = clone(state);
+    next.trades.forEach(function (t) { if (t.no === no) t.reflection = text; });
+    return next;
+  }
+
+  // 理由ごとの回数（まとめ用）
+  function reasonCounts(state) {
+    return data.REASONS.map(function (r) {
+      var n = 0;
+      state.trades.forEach(function (t) { if (t.reasons.indexOf(r.id) !== -1) n++; });
+      return { id: r.id, label: r.label, count: n };
+    });
+  }
+
+  var api = {
+    newGame: newGame, parseQty: parseQty, nextNo: nextNo, buy: buy, sell: sell, maxBuy: maxBuy,
+    valuation: valuation, advance: advance, tradeOutcome: tradeOutcome,
+    setReflection: setReflection, reasonCounts: reasonCounts
+  };
+  if (node) module.exports = api;
+  else root.InvestLab = Object.assign(root.InvestLab || {}, { portfolio: api });
+})(typeof self !== 'undefined' ? self : this);
