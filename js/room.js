@@ -1,0 +1,129 @@
+// ルームの入力、保存データと進み具合を扱う。
+(function (root) {
+  'use strict';
+  var node = typeof module !== 'undefined' && module.exports;
+  var config = node ? require('./config.js') : root.InvestLab.config;
+  var data = node ? require('./data.js') : root.InvestLab.data;
+  var portfolio = node ? require('./portfolio.js') : root.InvestLab.portfolio;
+  var store = node ? require('./store.js') : root.InvestLab.store;
+  var CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+  function secureRandom() {
+    var crypto = globalThis.crypto;
+    if (!crypto || !crypto.getRandomValues) throw new Error('安全な乱数を使えません');
+    return crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
+  }
+
+  function randomText(chars, length, random) {
+    var result = '';
+    for (var i = 0; i < length; i++) result += chars[Math.floor(random() * chars.length)];
+    return result;
+  }
+
+  function halfWidth(text) {
+    return text.replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 65248); });
+  }
+
+  function normalizeCode(text) {
+    if (typeof text !== 'string') return null;
+    var code = halfWidth(text).replace(/[\s-]/g, '').replace(/[a-z]/g, function (c) { return c.toUpperCase(); });
+    return code.length === 6 && code.split('').every(function (c) { return CODE_CHARS.includes(c); }) ? code : null;
+  }
+
+  function parseSeatNo(text) {
+    if (typeof text !== 'string') return null;
+    var digits = halfWidth(text).trim();
+    var no = Number(digits);
+    return /^[0-9]+$/.test(digits) && no >= 1 && no <= 99 ? no : null;
+  }
+
+  function newMeta(options) {
+    var meta = {
+      owner: options.owner, name: options.name.trim(), code: options.code, seed: options.seed,
+      months: options.months, cash: options.cash, pace: options.pace, month: 0,
+      createdAt: options.now, expiresAt: options.keepUntil, closed: false
+    };
+    if (options.products !== undefined) meta.products = options.products;
+    return meta;
+  }
+
+  function validateMeta(meta) {
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return ['形がちがう'];
+    var errors = [];
+    if (typeof meta.owner !== 'string' || !meta.owner) errors.push('owner');
+    if (typeof meta.name !== 'string' || !meta.name || meta.name !== meta.name.trim() || meta.name.length > 30) errors.push('name');
+    if (typeof meta.code !== 'string' || normalizeCode(meta.code) !== meta.code) errors.push('code');
+    if (!Number.isInteger(meta.seed) || meta.seed < 0 || meta.seed > 4294967295) errors.push('seed');
+    if (!config.PERIODS.includes(meta.months)) errors.push('months');
+    if (!config.CASHES.includes(meta.cash)) errors.push('cash');
+    if (!['teacher', 'student', 'auto'].includes(meta.pace)) errors.push('pace');
+    if (!Number.isInteger(meta.month) || meta.month < 0 || meta.month > meta.months) errors.push('month');
+    if (!Number.isInteger(meta.createdAt) || meta.createdAt < 0) errors.push('createdAt');
+    if (!Number.isInteger(meta.expiresAt) || meta.expiresAt < 0) errors.push('expiresAt');
+    if (meta.closed !== undefined && typeof meta.closed !== 'boolean') errors.push('closed');
+    if (meta.products !== undefined && (!meta.products || typeof meta.products !== 'object' ||
+        Array.isArray(meta.products) || Object.keys(meta.products).some(function (id) {
+          return !data.product(id) || meta.products[id] !== true;
+        }))) errors.push('products');
+    return errors;
+  }
+
+  function productIds(meta) {
+    var products = meta.products;
+    var all = !products || !Object.keys(products).length;
+    return data.PRODUCTS.filter(function (product) {
+      return all || products[product.id] === true;
+    }).map(function (product) { return product.id; });
+  }
+
+  var paths = {
+    code: function (code) { return 'codes/' + code; },
+    room: function (room) { return 'rooms/' + room; },
+    meta: function (room) { return 'rooms/' + room + '/meta'; },
+    seats: function (room) { return 'rooms/' + room + '/seats'; },
+    seat: function (room, no) { return 'rooms/' + room + '/seats/' + no; },
+    student: function (room, no) { return 'rooms/' + room + '/students/' + no; },
+    summaries: function (room) { return 'rooms/' + room + '/summary'; },
+    summary: function (room, no) { return 'rooms/' + room + '/summary/' + no; },
+    teacherRooms: function (uid) { return 'teacherRooms/' + uid; },
+    teacherRoom: function (uid, room) { return 'teacherRooms/' + uid + '/' + room; }
+  };
+
+  function unpackState(record, meta) {
+    if (!record || typeof record.state !== 'string') return { broken: true };
+    try {
+      var state = JSON.parse(record.state);
+      if (!store.validate(state).length && state.seed === meta.seed && state.months === meta.months &&
+          state.startCash === meta.cash && state.month <= meta.months) return { state: state };
+    } catch (error) {
+      return { broken: true };
+    }
+    return { broken: true };
+  }
+
+  function summarize(state, now) {
+    return {
+      month: state.month, trades: state.trades.length, updatedAt: now,
+      reflections: state.trades.filter(function (trade) { return trade.reflection.trim(); }).length
+    };
+  }
+
+  function newer(local, remote) {
+    if (!remote) return 'local';
+    if (!local) return 'remote';
+    var difference = local.month - remote.month || local.trades - remote.trades || local.reflections - remote.reflections;
+    return difference < 0 ? 'remote' : 'local';
+  }
+
+  var api = {
+    CODE_CHARS: CODE_CHARS, secureRandom: secureRandom, normalizeCode: normalizeCode, parseSeatNo: parseSeatNo,
+    makeCode: function (random) { return randomText(CODE_CHARS, 6, random); },
+    makeRoomId: function (random) { return randomText('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 20, random); },
+    newMeta: newMeta, validateMeta: validateMeta, productIds: productIds, paths: paths, unpackState: unpackState,
+    newState: function (meta) { return portfolio.newGame({ seed: meta.seed, months: meta.months, cash: meta.cash }); },
+    packState: function (state, now) { return { state: JSON.stringify(state), updatedAt: now }; },
+    summarize: summarize, newer: newer, storeKey: function (room) { return 'investlab.room.' + room + '.v1'; }
+  };
+  if (node) module.exports = api;
+  else root.InvestLab.room = api;
+})(typeof self !== 'undefined' ? self : this);

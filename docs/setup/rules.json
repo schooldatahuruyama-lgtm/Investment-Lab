@@ -64,15 +64,17 @@
           "products": {
             "$id": {
               ".validate": "newData.val() === true && $id.matches(/^(s_mirai|s_aozora|s_hikari|s_green|s_minato|s_sakura|s_tsubasa|s_hoshi|f_japan|f_world|b_kokusai|d_teiki|x_union|g_gold|c_picoin)$/)"
-            }
+            },
+            ".validate": "newData.hasChildren()"
           },
           "forced": {
             "$month": {
-              ".validate": "$month.matches(/^[0-9]{1,2}$/)",
+              ".validate": "$month.matches(/^[0-9]{1,2}$/) && newData.hasChildren()",
               "$i": {
                 ".validate": "$i.matches(/^[0-9]$/) && newData.isString() && newData.val().length <= 30"
               }
-            }
+            },
+            ".validate": "newData.hasChildren()"
           },
           "createdAt": {
             ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0"
