@@ -134,7 +134,11 @@ test('期限切れだけを1回やり直し、ほかの失敗を分類する', a
 
 test('設定が空のときは構成エラーを返す', async () => {
   const { client, calls } = setup({ apiKey: '' });
-  assert.equal(cloud.configured(require('../js/cloud-config.js')), false);
+  assert.equal(cloud.configured({ apiKey: '', databaseURL: '' }), false);
+  assert.equal(cloud.configured({ apiKey: 'fake', databaseURL: '' }), false);
+  assert.equal(cloud.configured({ apiKey: '', databaseURL }), false);
+  assert.equal(cloud.configured(null), false);
+  assert.equal(cloud.configured(undefined), false);
   assert.equal(cloud.configured({ apiKey: 'fake', databaseURL }), true);
   const expected = { code: 'config' };
   for (const call of [
@@ -146,6 +150,16 @@ test('設定が空のときは構成エラーを返す', async () => {
   client.watch('x', assert.fail, err => { error = err; })();
   assert.equal(error.code, 'config');
   assert.equal(calls.length, 0);
+});
+
+test('配布する設定は、形が正しい', () => {
+  const config = require('../js/cloud-config.js');
+  assert.equal(typeof config.apiKey, 'string');
+  assert.equal(typeof config.databaseURL, 'string');
+  if (config.databaseURL !== '') {
+    assert.equal(config.databaseURL.startsWith('https://'), true);
+    assert.equal(config.databaseURL.endsWith('/'), false);
+  }
 });
 
 function watchSetup(options = {}) {
