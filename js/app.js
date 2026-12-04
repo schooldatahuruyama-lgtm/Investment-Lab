@@ -54,8 +54,12 @@
     return !clearFailed;
   }
 
+  function resetOutcome(options) {
+    return !options.cleared && options.storageWorking ? 'stay' : 'setup';
+  }
+
   var api = { _test: { tradeMarks: tradeMarks, checkOrder: checkOrder, newsMonths: newsMonths, warnings: warnings,
-    canStart: canStart, shouldSave: shouldSave } };
+    canStart: canStart, shouldSave: shouldSave, resetOutcome: resetOutcome } };
   if (node) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { app: api });
   if (typeof document === 'undefined') return;
@@ -70,6 +74,7 @@
   var clearFailed = false;
   var unavailable = !!loaded.unavailable || (!broken && !store.available());
   var game = loaded.state || null;
+  var hasSavedRecord = !!loaded.state;
   var market = game ? MK.generateMarket(game.seed, game.months) : null;
   var ui = { tab: 'home', productId: null, lesson: null, summary: false, dialog: null, newsFrom: 0, notice: '' };
   resetNews();
@@ -78,6 +83,7 @@
   function save(next) {
     game = next;
     var saved = shouldSave(clearFailed) && store.save(game);
+    if (saved) hasSavedRecord = true;
     if (!saved && !unavailable) {
       unavailable = true;
       updateNotices();
@@ -93,11 +99,17 @@
     show(true);
   }
   function clearGame() {
-    if (!clearFailed && !store.clear()) {
-      unavailable = true;
-      clearFailed = broken;
-    } else if (!clearFailed) {
+    var cleared = !clearFailed && store.clear();
+    if (resetOutcome({ cleared: cleared, storageWorking: hasSavedRecord && shouldSave(clearFailed) }) === 'stay') {
+      toast('記録を消せなかったので、やり直せませんでした。');
+      return;
+    }
+    if (cleared) {
+      hasSavedRecord = false;
       broken = false;
+    } else {
+      unavailable = true;
+      clearFailed = true;
     }
     game = market = null;
     navigate('home');
@@ -147,7 +159,7 @@
   }
   function assetChart(el) {
     CH.renderLine(el, {
-      label: '資産の推移', points: assetPoints(), format: yen,
+      label: '資産の推移', points: assetPoints(), format: yen, minStep: 1,
       baseline: { value: game.startCash, label: 'はじめの資金' }
     });
   }

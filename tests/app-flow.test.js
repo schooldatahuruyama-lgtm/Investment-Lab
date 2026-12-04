@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const config = require('../js/config.js');
 const marketLib = require('../js/market.js');
 const portfolio = require('../js/portfolio.js');
-const { tradeMarks, checkOrder, newsMonths, warnings, canStart, shouldSave } = require('../js/app.js')._test;
+const { tradeMarks, checkOrder, newsMonths, warnings, canStart, shouldSave, resetOutcome } = require('../js/app.js')._test;
 
 const productId = 'd_teiki';
 const market = marketLib.generateMarket(123, 12);
@@ -83,4 +83,14 @@ test('こわれた記録があるときは削除を試すまで開始できな�
 test('こわれた記録を削除できなくても開始でき、そのページでは保存しない', () => {
   assert.equal(canStart(true, true), true);
   assert.equal(shouldSave(true), false);
+});
+
+test('やり直しで保存済みの記録を削除できなければ、今のゲームを続ける', () => {
+  assert.equal(resetOutcome({ cleared: false, storageWorking: true }), 'stay');
+  assert.equal(resetOutcome({ cleared: true, storageWorking: true }), 'setup');
+});
+
+test('保存できない状態でも、やり直して開始画面に進める', () => {
+  assert.equal(resetOutcome({ cleared: false, storageWorking: false }), 'setup');
+  assert.equal(resetOutcome({ cleared: true, storageWorking: false }), 'setup');
 });

@@ -13,13 +13,14 @@
   }
 
   // values の最小・最大から、目盛りと y 座標の関数を作る。extra は目盛りに入れたい値（基準の線など）。
-  function scale(values, height, extra) {
+  function scale(values, height, extra, minStep) {
     var all = values.concat(extra || []).filter(function (v) { return typeof v === 'number' && isFinite(v); });
     if (!all.length) all = [0, 1];
     var min = Math.min.apply(null, all);
     var max = Math.max.apply(null, all);
     if (max === min) { var pad = Math.abs(max) * 0.05 || 1; min -= pad; max += pad; }
     var step = niceStep(max - min, 4);
+    if (minStep !== undefined) step = Math.max(step, minStep);
     var lo = Math.floor(min / step) * step;
     var hi = Math.ceil(max / step) * step;
     if (lo < 0 && min >= 0) lo = 0;
@@ -48,20 +49,39 @@
 
   // 目盛りの数字を短くする（1,200,000 → 120万）
   function shortYen(v) {
+    return formatTick(v, 1, 2);
+  }
+
+  function formatTick(v, manDigits, okuDigits) {
     var a = Math.abs(v);
-    if (a >= 100000000) return (v / 100000000).toLocaleString('ja-JP', { maximumFractionDigits: 2 }) + '億';
-    if (a >= 10000) return (v / 10000).toLocaleString('ja-JP', { maximumFractionDigits: 1 }) + '万';
+    if (a >= 100000000) return (v / 100000000).toLocaleString('ja-JP', { maximumFractionDigits: okuDigits }) + '億';
+    if (a >= 10000) return (v / 10000).toLocaleString('ja-JP', { maximumFractionDigits: manDigits }) + '万';
     return v.toLocaleString('ja-JP', { maximumFractionDigits: 2 });
   }
 
-  function leftMargin(ticks, width) {
-    var longest = ticks.reduce(function (len, t) { return Math.max(len, shortYen(t).length); }, 0);
+  function tickLabels(ticks) {
+    var labels = ticks.map(shortYen);
+    for (var extra = 1; labels.some(function (label, i) { return label === labels[i - 1]; }); extra++) {
+      if (extra > 6) return ticks.map(function (t) { return t.toLocaleString('ja-JP'); });
+      var manDigits = Math.min(1 + extra, 4);
+      var okuDigits = 2 + extra;
+      labels = ticks.map(function (t) { return formatTick(t, manDigits, okuDigits); });
+    }
+    return labels;
+  }
+
+  function leftMargin(labels, width) {
+    var longest = labels.reduce(function (len, label) { return Math.max(len, label.length); }, 0);
     return Math.min(Math.max(62, longest * 9 + 14), width - 196);
+  }
+
+  function fitLabel(text, avail) {
+    return { textLength: text.length * 9 > avail ? avail : null };
   }
 
   // 折れ線を el の中に描く。
   // opts: { points: [{ label, value }], format(v), color, baseline: { value, label },
-  //         startIndex: 数（「開始」のたての線）, marks: [{ index, text }], height }
+  //         startIndex: 数（「開始」のたての線）, marks: [{ index, text }], height, minStep }
   function renderLine(el, opts) {
     var points = opts.points;
     var W = Math.max(el.clientWidth || 600, 260);
@@ -69,8 +89,10 @@
     var m = { top: 14, right: 16, bottom: 26 };
     var h = H - m.top - m.bottom;
     var values = points.map(function (p) { return p.value; });
-    var sc = scale(values, h, opts.baseline ? [opts.baseline.value] : []);
-    m.left = leftMargin(sc.ticks, W);
+    var sc = scale(values, h, opts.baseline ? [opts.baseline.value] : [], opts.minStep);
+    var labels = tickLabels(sc.ticks);
+    m.left = leftMargin(labels, W);
+    var avail = m.left - 10;
     var w = W - m.left - m.right;
     var color = opts.color || '#257de0';
     var n = points.length;
@@ -82,10 +104,15 @@
     var g = svg('g', { transform: 'translate(' + m.left + ',' + m.top + ')' });
     s.appendChild(g);
 
-    sc.ticks.forEach(function (t) {
+    sc.ticks.forEach(function (t, i) {
       g.appendChild(svg('line', { x1: 0, x2: w, y1: sc.y(t), y2: sc.y(t), class: 'chart-grid' }));
       var tx = svg('text', { x: -8, y: sc.y(t) + 4, 'text-anchor': 'end', class: 'chart-axis' });
-      tx.textContent = shortYen(t);
+      var fit = fitLabel(labels[i], avail);
+      if (fit.textLength !== null) {
+        tx.setAttribute('textLength', fit.textLength);
+        tx.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+      }
+      tx.textContent = labels[i];
       g.appendChild(tx);
     });
 
@@ -200,7 +227,7 @@
     el.appendChild(legend);
   }
 
-  var api = { scale: scale, linePath: linePath, shortYen: shortYen, leftMargin: leftMargin, renderLine: renderLine, renderStack: renderStack };
+  var api = { scale: scale, linePath: linePath, shortYen: shortYen, tickLabels: tickLabels, leftMargin: leftMargin, fitLabel: fitLabel, renderLine: renderLine, renderStack: renderStack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { chart: api });
 })(typeof self !== 'undefined' ? self : this);

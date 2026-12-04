@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { scale, linePath, shortYen, leftMargin } = require('../js/chart.js');
+const { scale, linePath, shortYen, tickLabels, leftMargin, fitLabel } = require('../js/chart.js');
 
 test('目盛りは有限の値で昇順に並び、データの範囲をおおう', () => {
   const { ticks } = scale([1000000, 1004000], 120);
@@ -28,7 +28,42 @@ test('金額を目盛り用の短い文字列にする', () => {
 });
 
 test('左余白は最長の目盛りに合わせ、描画幅を 180px 以上残す', () => {
-  assert.equal(leftMargin([2500], 320), 62);
-  assert.equal(leftMargin([1004000, 0], 320), 68);
-  assert.equal(leftMargin([1004000, 0], 260), 64);
+  assert.equal(leftMargin(tickLabels([2500]), 320), 62);
+  assert.equal(leftMargin(tickLabels([1004000, 0]), 320), 68);
+  assert.equal(leftMargin(tickLabels([1004000, 0]), 260), 64);
+  assert.equal(leftMargin(tickLabels([1000000, 1000100]), 320), 77);
+});
+
+test('小さな変化でも、それぞれの目盛りを異なる文字列にする', () => {
+  for (const values of [[1000000, 1000400], [950000, 1050000], [1450, 2900], [142.05, 151.2], [10000, 10070]]) {
+    const labels = tickLabels(scale(values, 200).ticks);
+    assert.equal(new Set(labels).size, labels.length, values.join(' → '));
+  }
+});
+
+test('重複がなければ目盛りは短い形のままにする', () => {
+  assert.deepEqual(tickLabels(scale([1000000, 1004000], 200).ticks),
+    ['100万', '100.1万', '100.2万', '100.3万', '100.4万']);
+});
+
+test('目盛りが 1 つでも空でも文字列の配列を返す', () => {
+  assert.deepEqual(tickLabels([1000000]), ['100万']);
+  assert.deepEqual(tickLabels([]), []);
+});
+
+test('余白に収まらない目盛りの文字だけをちぢめる', () => {
+  assert.deepEqual(fitLabel('100万', 52), { textLength: null });
+  assert.deepEqual(fitLabel('1,000,000.5', 46), { textLength: 46 });
+});
+
+test('最小間隔が 1 円なら目盛りは整数で文字列も重複しない', () => {
+  const { ticks } = scale([1000000, 1000001], 200, [], 1);
+  assert.deepEqual(ticks, [1000000, 1000001]);
+  const labels = tickLabels(ticks);
+  assert.equal(new Set(labels).size, labels.length);
+});
+
+test('最小間隔を指定しなければ小数の目盛りも使う', () => {
+  const { ticks } = scale([1000000, 1000001], 200);
+  assert.deepEqual(ticks, [1000000, 1000000.5, 1000001]);
 });
