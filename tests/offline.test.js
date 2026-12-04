@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readdirSync, readFileSync, statSync } = require('node:fs');
 const path = require('node:path');
-const { VERSION, PRECACHE, isAppEntry } = require('../sw.js');
+const { VERSION, PRECACHE, isAppEntry, shouldSkipWaiting } = require('../sw.js');
 
 const root = path.resolve(__dirname, '..');
 const read = (file) => readFileSync(path.join(root, file), 'utf8');
@@ -12,6 +12,20 @@ test('VERSION に事前キャッシュの現在のハッシュが入っている
   const { stampHash } = await import('../tools/release-stamp.mjs');
   assert.match(VERSION, /^\d{4}-\d{2}-\d{2}-[0-9a-f]{10}$/);
   assert.equal(VERSION.slice(-10), stampHash(root, PRECACHE).slice(0, 10), 'npm run stamp を実行する');
+});
+
+test('稼働中の Service Worker がない場合だけ待機を省く', () => {
+  assert.equal(shouldSkipWaiting({ active: null }), true);
+  assert.equal(shouldSkipWaiting({ active: {} }), false);
+  assert.equal(shouldSkipWaiting(undefined), true);
+});
+
+test('install では稼働中の版がないときだけ skipWaiting を呼ぶ', () => {
+  const worker = read('sw.js');
+  const install = worker.match(/self\.addEventListener\('install',[\s\S]*?^  \}\);/m)?.[0];
+  assert.ok(install);
+  assert.equal([...worker.matchAll(/\bskipWaiting\s*\(/g)].length, 1);
+  assert.match(install, /if \(shouldSkipWaiting\(self\.registration\)\) return self\.skipWaiting\(\);/);
 });
 
 test('スコープ直下の入口だけをアプリのページとして扱う', () => {

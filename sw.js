@@ -24,6 +24,10 @@ const PRECACHE = [
   'js/app.js'
 ];
 
+function shouldSkipWaiting(registration) {
+  return !registration?.active;
+}
+
 function isAppEntry(url, scope) {
   const target = new URL(url);
   const base = new URL(scope);
@@ -78,11 +82,14 @@ if (typeof self !== 'undefined') {
   const scope = new URL(self.registration.scope);
   const indexUrl = new URL('index.html', scope).href;
   const fontPath = new URL('assets/fonts/', scope).pathname;
+  let fontPrefetch;
 
   self.addEventListener('install', (event) => {
     event.waitUntil(caches.open(CACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE.map((path) => new Request(path, { cache: 'reload' }))))
-      .then(() => self.skipWaiting()));
+      .then(() => {
+        if (shouldSkipWaiting(self.registration)) return self.skipWaiting();
+      }));
   });
 
   self.addEventListener('activate', (event) => {
@@ -109,9 +116,13 @@ if (typeof self !== 'undefined') {
   self.addEventListener('message', (event) => {
     const data = event.data;
     if (data?.type === 'prefetch-fonts') {
-      event.waitUntil(caches.open(CACHE_NAME)
-        .then((cache) => cacheNeededFonts(cache, scope))
-        .catch(() => {}));
+      if (!fontPrefetch) {
+        fontPrefetch = caches.open(CACHE_NAME)
+          .then((cache) => cacheNeededFonts(cache, scope))
+          .catch(() => {})
+          .finally(() => { fontPrefetch = undefined; });
+      }
+      event.waitUntil(fontPrefetch);
       return;
     }
     if (!data || data.type !== 'cache-fonts' || !Array.isArray(data.urls)) return;
@@ -133,4 +144,4 @@ if (typeof self !== 'undefined') {
   });
 }
 
-if (typeof module !== 'undefined') module.exports = { VERSION, PRECACHE, isAppEntry };
+if (typeof module !== 'undefined') module.exports = { VERSION, PRECACHE, isAppEntry, shouldSkipWaiting };
