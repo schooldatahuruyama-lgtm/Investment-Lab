@@ -52,7 +52,8 @@ rooms/{room}/
   meta: { owner, name, code, seed, months, cash, products: [id], pace, month,
           forced: { 月: [ニュースの id] }, createdAt, expiresAt, closed }
   seats/{no}: uid                        … 出席番号の席。先に入った端末のもの
-  students/{no}: { state, updatedAt }    … Phase 1 の state（seed・months・startCash は meta と同じ値）
+  students/{no}: { state, updatedAt }    … state は Phase 1 の state を JSON の文字にしたもの（seed・months・startCash は meta と同じ値）
+  summary/{no}: { month, trades, reflections, updatedAt }   … 先生の一覧用の小さなまとめ
   evals/{no}: { 観点: { level, memo }, comment, updatedAt }   … 先生の修正（2c）
 ```
 
@@ -70,10 +71,12 @@ rooms/{room}/
 | `rooms/{room}/meta` | ログインした人（ルームの id を知っている人） | `owner`。新しく作れるのは `teachers` にいる人 |
 | `rooms/{room}/seats/{no}` | その席の本人、`owner` | 空いているときに自分の uid を書く（1 回だけ）。消せるのは `owner` |
 | `rooms/{room}/students/{no}` | その席の本人、`owner` | その席の本人。消せるのは `owner` |
+| `rooms/{room}/summary/{no}` | その席の本人、`owner`（一覧も） | その席の本人。消せるのは `owner` |
 | `rooms/{room}/evals` | `owner` | `owner` |
 
 - `seats` の一覧は `owner` だけが読める。生徒は自分の番号の席だけを読める（空いているか、自分のものかがわかる）。
-- 大きさの上限を決まりに書く（`state` の取引は 2,000 件まで、文章は 200 文字まで、など）。
+- `state` を文字にして置く理由: Realtime Database は空の配列・空のオブジェクトを保存しないので、そのまま置くと形が変わる。文字なら形が変わらず、決まりでは長さの上限（20 万文字）だけを見ればよい。中身は、読む側が `store.validate` で確かめる。
+- 先生の一覧は `summary` だけを読む（通信の量を小さくするため）。`students` は 1 人の画面と学習評価を開いたときに読む。
 - 決まりは `docs/setup/rules.json` に置き、手順書（`docs/setup/firebase.md`）で貼り方を説明する。
 
 ### 他の生徒の記録を守る
