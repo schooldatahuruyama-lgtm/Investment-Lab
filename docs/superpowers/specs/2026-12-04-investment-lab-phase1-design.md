@@ -30,7 +30,9 @@ Phase 1 は **1 台の端末の中だけで動く**（Claude の判断）。サ�
 
 ## 3. 技術の方針（Claude の判断）
 
-- HTML・CSS・JavaScript だけ。外部ライブラリ・外部フォント・ビルドなし。GitHub Pages に置くだけで動く。
+- HTML・CSS・JavaScript だけ。外部ライブラリ・ビルドなし。GitHub Pages に置くだけで動く。
+- 文字は UD フォントの「BIZ UDPゴシック」（2026-12-04 ユーザー指示）。フォントのファイルを `assets/fonts/` に入れて配る（SIL Open Font License。外のサーバーからは読みこまない）。端末に入っていればそれを使う。
+- 文字の大きさは、本文 18px、補助の文字 15〜16px を下限にする。見た目はシンプルに（カードの枠線なし、色のついたラベルを減らす、1 画面の数字をしぼる。2026-12-04 ユーザー指示）。
 - テストは `node --test`。計算（市場・売買・評価）は画面から切りはなし、Node でテストする。
 - モジュールの形は ひかりボードと同じ: IIFE、`'use strict'`、Node では `module.exports`、ブラウザでは `root.InvestLab.<名前>`。
 - 保存は `localStorage` の 1 つのキー（`investlab.v1`）。保存するのは設定・進んだ月・現金・保有・取引・ふり返りだけ。

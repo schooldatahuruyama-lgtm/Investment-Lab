@@ -12,7 +12,8 @@
 
 ## Global Constraints
 
-- 外部ライブラリ・外部フォント・ネットワークからのパッケージ追加なし。外部への送信なし。
+- 外部ライブラリ・ネットワークからのパッケージ追加なし。外部への送信なし。フォントは `assets/fonts/` の BIZ UDPゴシック（`css/fonts.css`）だけ。
+- 文字は本文 18px、補助 15px 以上。見た目は `docs/mockups/phase1-mockup.html` と `css/app.css` に合わせる。
 - モジュールの形: IIFE、`'use strict'`、Node では `module.exports = api`、ブラウザでは `root.InvestLab = Object.assign(root.InvestLab || {}, { <名前>: api })`。
 - コメントは日本語で、ファイルの先頭に役割を 1〜2 行。
 - 暫定の数値はすべて `js/config.js`（期間と資金の選択肢、ニュースの本数の確率、効果の倍率の幅、逆に動く確率、文章の上限 200 文字、過去の月数 12、価格の下限 1 円）。

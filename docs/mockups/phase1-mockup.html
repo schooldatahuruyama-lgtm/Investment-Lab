@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Investment Lab モックアップ（Phase 1）</title>
+<link rel="stylesheet" href="../../css/fonts.css">
 <link rel="stylesheet" href="../../css/app.css">
 <style>
   /* モックアップだけの部品（本番には入れない） */
@@ -12,7 +13,7 @@
   .mock-bar button { border: 1px solid #6b7183; background: none; color: #fff; border-radius: 999px; padding: 4px 12px; white-space: nowrap; min-height: 32px; }
   .mock-bar button[aria-pressed="true"] { background: #fff; color: #2b2f3a; }
   .topbar { top: 44px; }
-  @media (min-width: 900px) { .nav { top: 97px; height: calc(100vh - 97px); } }
+  @media (min-width: 900px) { .nav { top: 99px; height: calc(100vh - 99px); } }
 </style>
 </head>
 <body>
@@ -71,7 +72,7 @@
     return h('span', { class: 'chg num ' + cls, text: mark + Math.abs(pct).toFixed(1) + '%' });
   }
   function monthLabel(m) { return m === 0 ? '開始' : m > 0 ? m + 'か月目' : (-m) + 'か月前'; }
-  function typeChip(t) { return h('span', { class: 'chip type', style: 'background:' + t.color + (t.id === 'deposit' || t.id === 'fund' || t.id === 'bond' || t.id === 'fx' ? ';color:#1b2430' : ''), text: t.name }); }
+  function typeChip(t) { return h('span', { class: 'chip' }, [h('span', { class: 'dot', style: 'background:' + t.color }), t.name]); }
   function risk(n) {
     var words = ['', 'とても小さい', '小さい', '中くらい', '大きい', 'とても大きい'];
     var box = h('span', { class: 'risk', role: 'img', 'aria-label': 'リスク ' + n + ' / 5' });
@@ -93,7 +94,7 @@
       h('div', { class: 'news-meta' }, [h('span', { class: 'chip', text: n.category }), h('span', { text: monthLabel(n.month) })]),
       h('h3', { class: 'news-title', text: n.title }),
       h('p', { text: n.body }),
-      h('div', { class: 'news-tags' }, [h('span', { text: '関係しそうな分野：' })].concat(tags.map(function (t) { return h('span', { class: 'chip', text: t }); })))
+      h('div', { class: 'news-tags', text: '関係しそうな分野：' + tags.join('・') })
     ]);
   }
 
@@ -101,27 +102,25 @@
   var val = PF.valuation(state, market);
 
   function home() {
-    var parts = val.byType.map(function (t) { return { name: t.name, color: t.color, share: t.share, text: yen(t.value) }; });
-    parts.push({ name: '現金', color: '#b6bfcc', share: val.cashShare, text: yen(val.cash) });
+    var parts = val.byType.map(function (t) { return { name: t.name, color: t.color, share: t.share }; });
+    parts.push({ name: '現金', color: '#b6bfcc', share: val.cashShare });
     var news = MK.newsAt(market, state.month);
     return [
       h('section', { class: 'card hero' }, [
         h('div', {}, [
-          h('div', { class: 'hero-label', text: '総資産（現金 + 持っている商品の今の価値）' }),
+          h('div', { class: 'hero-label', text: '総資産' }),
           h('div', { class: 'hero-value num' }, [val.total.toLocaleString('ja-JP'), h('small', { text: '円' })]),
           h('div', { class: 'stats' }, [
             h('div', {}, [h('div', { class: 'stat-label', text: 'はじめからの増減' }), h('div', { class: 'stat-value num' }, [signYen(val.pnl) + '　', chg(val.returnPct)])]),
-            h('div', {}, [h('div', { class: 'stat-label', text: '現金' }), h('div', { class: 'stat-value num', text: yen(val.cash) })]),
-            h('div', {}, [h('div', { class: 'stat-label', text: 'はじめの資金' }), h('div', { class: 'stat-value num', text: yen(state.startCash) })])
+            h('div', {}, [h('div', { class: 'stat-label', text: '現金' }), h('div', { class: 'stat-value num', text: yen(val.cash) })])
           ])
         ]),
         h('div', {}, [
-          h('button', { class: 'btn btn-primary btn-big', text: '次の月へ進む ▶' }),
-          h('div', { class: 'row-sub', style: 'margin-top:6px', text: 'ニュースと価格が変わります' })
+          h('button', { class: 'btn btn-primary btn-big', text: '次の月へ進む' })
         ])
       ]),
       card('今月のニュース', monthLabel(state.month), news.length ? news.map(newsItem) : [h('p', { class: 'empty', text: '今月は大きなニュースはありません。' })]),
-      card('資産の推移', '線に指を当てると、その月の金額が出ます', [
+      card('資産の推移', null, [
         chartBox(function (el) {
           CH.renderLine(el, {
             label: '資産の推移',
@@ -133,41 +132,40 @@
         h('details', { class: 'tablev' }, [h('summary', { text: '表で見る' })])
       ]),
       card('資産の分け方', null, [
-        chartBox(function (el) { CH.renderStack(el, parts); }),
-        h('p', { class: 'hint', style: 'margin-top:12px', text: '性格のちがう商品に分けて持つと、1 つが下がったときの影響を小さくできます（分散）。' })
+        chartBox(function (el) { CH.renderStack(el, parts); })
       ]),
       card('持っている商品', null, [
         h('div', { class: 'rows' }, val.items.map(function (it) {
           var p = D.product(it.productId);
           return h('button', { class: 'row' }, [
             h('div', {}, [
-              h('div', {}, [h('span', { class: 'row-name', text: p.name + ' ' }), typeChip(D.type(p.type))]),
-              h('div', { class: 'row-sub num', text: it.qty.toLocaleString('ja-JP') + p.unit + '　平均の買値 ' + price(p, Math.round(it.avgCost * 100) / 100) + ' → 今 ' + price(p, it.price) })
+              h('div', { class: 'row-name', text: p.name }),
+              h('div', { class: 'row-sub num', text: D.type(p.type).name + '　' + it.qty.toLocaleString('ja-JP') + p.unit })
             ]),
             h('div', { class: 'row-right' }, [
               h('div', { class: 'row-price num', text: yen(it.value) }),
-              h('div', { class: 'row-sub num' }, ['評価損益 ' + signYen(it.pnl) + ' ', chg(it.pnlPct)])
+              h('div', { class: 'row-sub num' }, [signYen(it.pnl) + ' ', chg(it.pnlPct)])
             ])
           ]);
         })),
-        h('p', { class: 'row-sub', style: 'margin-top:8px', text: '評価損益は「今売ったとしたら」の数字です。売るまでは確定していません。' })
+        h('p', { class: 'hint', style: 'margin-top:8px', text: '下の段は、買ったときとくらべた増減です。' })
       ])
     ];
   }
 
   function marketView() {
-    var out = [h('h1', { class: 'page-title', text: 'マーケット' }), h('p', { class: 'lead', text: '商品をえらぶと、くわしい説明とグラフが見られます。すべて架空の商品です。' })];
+    var out = [h('h1', { class: 'page-title', text: 'マーケット' }), h('p', { class: 'lead', text: '商品をえらぶと、説明とグラフが見られます。▲▼ は前の月からの変化です。' })];
     D.TYPES.forEach(function (t) {
       var rows = D.PRODUCTS.filter(function (p) { return p.type === t.id; }).map(function (p) {
         var now = MK.priceAt(market, p.id, state.month);
         return h('button', { class: 'row' }, [
           h('div', {}, [
             h('div', { class: 'row-name', text: p.name }),
-            h('div', { class: 'row-sub' }, [p.sector ? D.SECTORS[p.sector] + '　' : '', 'リスク ', risk(p.risk)])
+            p.sector ? h('div', { class: 'row-sub', text: D.SECTORS[p.sector] }) : null
           ]),
           h('div', { class: 'row-right' }, [
             h('div', { class: 'row-price num', text: price(p, now) }),
-            h('div', { class: 'row-sub' }, ['前の月から ', chg(MK.changePct(market, p.id, state.month - 1, state.month))])
+            h('div', {}, [chg(MK.changePct(market, p.id, state.month - 1, state.month))])
           ])
         ]);
       });
@@ -193,15 +191,15 @@
       h('section', { class: 'card' }, [
         h('div', { class: 'detail-head' }, [
           h('div', {}, [
-            h('div', { class: 'chips' }, [typeChip(t), h('span', { class: 'chip', text: D.SECTORS[p.sector] })]),
+            h('div', { class: 'row-sub', text: t.name + '・' + D.SECTORS[p.sector] }),
             h('h1', { class: 'page-title', text: p.name }),
             h('div', {}, [h('span', { class: 'detail-price num', text: price(p, now) }), h('span', { class: 'row-sub', text: ' / 1' + p.unit + '　前の月から ' }), chg(MK.changePct(market, p.id, state.month - 1, state.month))])
           ]),
           h('div', { class: 'btn-row' }, [h('button', { class: 'btn btn-buy btn-big', text: '買う' }), h('button', { class: 'btn btn-sell btn-big', text: '売る' })])
         ]),
-        hold ? h('p', { class: 'hint', style: 'margin-top:12px' }, ['持っている数：' + hold.qty + p.unit + '　平均の買値：' + price(p, Math.round(hold.avgCost)) + '　評価損益：' + signYen(hold.pnl) + ' ', chg(hold.pnlPct)]) : null
+        hold ? h('p', { style: 'margin-top:12px;border-top:1px solid var(--line);padding-top:12px' }, ['持っている数 ' + hold.qty + p.unit + '　平均の買値 ' + price(p, Math.round(hold.avgCost)) + '　増減 ' + signYen(hold.pnl) + ' ', chg(hold.pnlPct)]) : null
       ]),
-      card('価格の推移', '開始の 12 か月前から今月まで。「買」「売」は自分の取引', [
+      card('価格の推移', '「買」「売」は自分の取引', [
         chartBox(function (el) {
           CH.renderLine(el, { label: p.name + 'の価格', color: t.color, startIndex: 12, marks: marks,
             points: ser.map(function (s) { return { label: monthLabel(s.month), value: s.value }; }),
@@ -330,8 +328,8 @@
   function summary() {
     var counts = PF.reasonCounts(state);
     var max = Math.max.apply(null, counts.map(function (c) { return c.count; }).concat([1]));
-    var parts = val.byType.map(function (t) { return { name: t.name, color: t.color, share: t.share, text: yen(t.value) }; });
-    parts.push({ name: '現金', color: '#b6bfcc', share: val.cashShare, text: yen(val.cash) });
+    var parts = val.byType.map(function (t) { return { name: t.name, color: t.color, share: t.share }; });
+    parts.push({ name: '現金', color: '#b6bfcc', share: val.cashShare });
     var written = state.trades.filter(function (t) { return t.reflection; }).length;
     return [
       h('h1', { class: 'page-title', text: 'まとめ' }),
@@ -388,7 +386,13 @@
     ['trade', '買う画面', trade, 'market'], ['news', 'ニュース', newsView, 'news'], ['journal', '記録', journal, 'journal'],
     ['learn', 'まなぶ', learn, 'learn'], ['lesson', 'チュートリアル', lesson, 'learn'], ['summary', 'まとめ', summary, 'home'], ['setup', 'はじめの画面', setup, null]
   ];
-  var TABS = [['home', '🏠', 'ホーム'], ['market', '📈', 'マーケット'], ['news', '📰', 'ニュース'], ['journal', '📝', '記録'], ['learn', '📖', 'まなぶ']];
+  var TABS = [
+    ['home', '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>', 'ホーム'],
+    ['market', '<path d="M4 19h16M5 15l4-5 4 3 6-8"/>', 'マーケット'],
+    ['news', '<path d="M5 5h14v14H5zM8 9h8M8 12.5h8M8 16h5"/>', 'ニュース'],
+    ['journal', '<path d="M6 4h9l3 3v13H6zM9 10h6M9 13.5h6M9 17h3"/>', '記録'],
+    ['learn', '<path d="M12 6c-2-1.5-5-1.5-8 0v12c3-1.5 6-1.5 8 0 2-1.5 5-1.5 8 0V6c-3-1.5-6-1.5-8 0zM12 6v12"/>', 'まなぶ']
+  ];
 
   function show(id) {
     var sc = SCREENS.filter(function (s) { return s[0] === id; })[0] || SCREENS[0];
@@ -397,11 +401,12 @@
     var app = h('div', { class: 'app' }, [
       h('header', { class: 'topbar' }, [
         h('span', { class: 'brand', text: 'Investment Lab' }),
-        h('span', { class: 'practice', text: '学習用です。本物のお金は使いません' }),
-        sc[3] ? h('span', { class: 'clock' }, [h('strong', { text: state.month + 'か月目' }), '/ 全' + state.months + 'か月', h('span', { class: 'progress' }, [h('span', { style: 'width:' + (state.month / state.months * 100) + '%' })])]) : null
+        sc[3] ? h('span', { class: 'clock' }, [h('strong', { text: state.month + 'か月目' }), h('span', { class: 'total', text: '/ 全' + state.months + 'か月' }), h('span', { class: 'progress' }, [h('span', { style: 'width:' + (state.month / state.months * 100) + '%' })])]) : null
       ]),
+      h('div', { class: 'practice', text: '学習用です。本物のお金は使いません。' }),
       sc[3] ? h('nav', { class: 'nav', 'aria-label': 'メニュー' }, TABS.map(function (t) {
-        return h('button', { 'aria-current': t[0] === sc[3] ? 'page' : null }, [h('span', { class: 'ico', 'aria-hidden': 'true', text: t[1] }), h('span', { text: t[2] })]);
+        var ico = h('span', { class: 'ico', 'aria-hidden': 'true' }); ico.innerHTML = '<svg viewBox="0 0 24 24">' + t[1] + '</svg>';
+        return h('button', { 'aria-current': t[0] === sc[3] ? 'page' : null }, [ico, h('span', { text: t[2] })]);
       })) : null,
       h('main', { class: 'main', style: sc[3] ? '' : 'grid-column:1/-1' }, kids)
     ]);

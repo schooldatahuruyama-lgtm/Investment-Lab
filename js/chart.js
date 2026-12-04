@@ -61,7 +61,7 @@
     var points = opts.points;
     var W = Math.max(el.clientWidth || 600, 260);
     var H = opts.height || (W < 480 ? 190 : 230);
-    var m = { top: 14, right: 16, bottom: 26, left: 50 };
+    var m = { top: 14, right: 16, bottom: 26, left: 62 };
     var w = W - m.left - m.right;
     var h = H - m.top - m.bottom;
     var values = points.map(function (p) { return p.value; });
