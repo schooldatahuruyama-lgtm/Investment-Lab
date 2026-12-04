@@ -83,13 +83,28 @@
     return labels;
   }
 
+  function textWidth(text) {
+    var width = 0;
+    for (var ch of text) width += ch.charCodeAt(0) <= 0x7F ? 9.5 : 15;
+    return width;
+  }
+
   function leftMargin(labels, width) {
-    var longest = labels.reduce(function (len, label) { return Math.max(len, label.length); }, 0);
-    return Math.min(Math.max(62, longest * 9 + 14), width - 196);
+    var widest = labels.reduce(function (max, label) { return Math.max(max, textWidth(label)); }, 0);
+    return Math.min(Math.max(62, widest + 18), width - 196);
   }
 
   function fitLabel(text, avail) {
-    return { textLength: text.length * 9 > avail ? avail : null };
+    return { textLength: textWidth(text) > avail ? avail : null };
+  }
+
+  function topMargin(hasBaseline) {
+    return hasBaseline ? 24 : 14;
+  }
+
+  function baselineLabelY(by, top) {
+    var above = by - 5;
+    return above - 15 >= -top ? above : by + 16;
   }
 
   // 折れ線を el の中に描く。
@@ -99,7 +114,7 @@
     var points = opts.points;
     var W = Math.max(el.clientWidth || 600, 260);
     var H = opts.height || (W < 480 ? 190 : 230);
-    var m = { top: 14, right: 16, bottom: 26 };
+    var m = { top: topMargin(Boolean(opts.baseline)), right: 16, bottom: 26 };
     var h = H - m.top - m.bottom;
     var values = points.map(function (p) { return p.value; });
     var sc = scale(values, h, opts.baseline ? [opts.baseline.value] : [], opts.minStep);
@@ -139,7 +154,7 @@
     if (opts.baseline) {
       var by = sc.y(opts.baseline.value);
       g.appendChild(svg('line', { x1: 0, x2: w, y1: by, y2: by, class: 'chart-base' }));
-      var bt = svg('text', { x: w, y: by - 5, 'text-anchor': 'end', class: 'chart-axis' });
+      var bt = svg('text', { x: w, y: baselineLabelY(by, m.top), 'text-anchor': 'end', class: 'chart-axis' });
       bt.textContent = opts.baseline.label;
       g.appendChild(bt);
     }
@@ -240,7 +255,7 @@
     el.appendChild(legend);
   }
 
-  var api = { scale: scale, linePath: linePath, shortYen: shortYen, tickLabels: tickLabels, leftMargin: leftMargin, fitLabel: fitLabel, renderLine: renderLine, renderStack: renderStack };
+  var api = { scale: scale, linePath: linePath, shortYen: shortYen, tickLabels: tickLabels, textWidth: textWidth, leftMargin: leftMargin, fitLabel: fitLabel, topMargin: topMargin, baselineLabelY: baselineLabelY, renderLine: renderLine, renderStack: renderStack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { chart: api });
 })(typeof self !== 'undefined' ? self : this);

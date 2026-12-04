@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { scale, linePath, shortYen, tickLabels, leftMargin, fitLabel } = require('../js/chart.js');
+const { scale, linePath, shortYen, tickLabels, textWidth, leftMargin, fitLabel, topMargin, baselineLabelY } = require('../js/chart.js');
 
 test('目盛りは有限の値で昇順に並び、データの範囲をおおう', () => {
   const { ticks } = scale([1000000, 1004000], 120);
@@ -27,11 +27,48 @@ test('金額を目盛り用の短い文字列にする', () => {
   assert.equal(shortYen(2500), '2,500');
 });
 
-test('左余白は最長の目盛りに合わせ、描画幅を 180px 以上残す', () => {
-  assert.equal(leftMargin(tickLabels([2500]), 320), 62);
-  assert.equal(leftMargin(tickLabels([1004000, 0]), 320), 68);
+test('目盛りの文字幅を半角とそれ以外に分けて見積もる', () => {
+  assert.equal(textWidth('99.95万'), 62.5);
+  assert.equal(textWidth(''), 0);
+});
+
+test('左余白は最も幅の広い目盛りに合わせ、描画幅を 180px 以上残す', () => {
+  assert.equal(leftMargin(['0'], 320), 62);
+  assert.equal(leftMargin(tickLabels([2500]), 320), 65.5);
+  assert.equal(leftMargin(tickLabels([1004000, 0]), 320), 80.5);
   assert.equal(leftMargin(tickLabels([1004000, 0]), 260), 64);
-  assert.equal(leftMargin(tickLabels([1000000, 1000100]), 320), 77);
+  assert.equal(leftMargin(tickLabels([1000000, 1000100]), 320), 90);
+});
+
+test('左余白が上限に達したときだけ 99.95万 をちぢめる', () => {
+  const labels = ['100万', '99.95万', '99.9万'];
+  const wideMargin = leftMargin(labels, 1100);
+  const narrowMargin = leftMargin(labels, 260);
+  assert.equal(wideMargin, 80.5);
+  assert.equal(fitLabel('99.95万', wideMargin - 10).textLength, null);
+  assert.equal(narrowMargin, 64);
+  assert.equal(fitLabel('99.95万', narrowMargin - 10).textLength, 54);
+});
+
+test('上の余白は基準線があれば 24、なければ 14', () => {
+  assert.equal(topMargin(true), 24);
+  assert.equal(topMargin(false), 14);
+});
+
+test('基準線が目盛りの中にあれば文字を線の上に書く', () => {
+  const top = topMargin(true);
+  for (let by = 0; by <= 200; by++) {
+    assert.equal(baselineLabelY(by, top), by - 5);
+  }
+});
+
+test('基準線の上に文字が収まらないときは線の下に書く', () => {
+  assert.equal(baselineLabelY(0, 14), 16);
+  assert.equal(baselineLabelY(2, 14), 18);
+  assert.equal(baselineLabelY(3, 14), 19);
+  assert.equal(baselineLabelY(5, 14), 21);
+  assert.equal(baselineLabelY(6, 14), 1);
+  assert.equal(baselineLabelY(100, 14), 95);
 });
 
 test('小さな変化でも、それぞれの目盛りを異なる文字列にする', () => {
