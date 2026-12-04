@@ -115,6 +115,33 @@ test('買える最大の数量、評価、集中度、その後の値動き、�
   assert.strictEqual(pf.reasonCounts(s).find(r => r.id === 'growth').count, 1);
 });
 
+test('代金を丸めると現金ちょうどになる数量も買える', () => {
+  const productId = 'x_union';
+  const prices = M.prices[productId].slice();
+  prices[M.history] = 142.05;
+  const m = { ...M, prices: { ...M.prices, [productId]: prices } };
+  const s = pf.newGame({ seed: M.seed, months: M.months, cash: 142 });
+  assert.strictEqual(pf.maxBuy(s, m, productId), 1);
+  assert.ok(pf.buy(s, m, order({ productId, qty: 1 })).ok);
+  assert.strictEqual(pf.buy(s, m, order({ productId, qty: 2 })).error, 'cash');
+});
+
+test('200 通りの現金と商品で買える最大の数量を返す', () => {
+  const rng = require('../js/rng.js').create(2);
+  const data = require('../js/data.js');
+  for (let i = 0; i < 200; i++) {
+    const productId = rng.pick(data.PRODUCTS).id;
+    const cash = rng.int(0, 3000000);
+    const s = { ...fresh(), cash, month: rng.int(0, M.months - 1) };
+    const n = pf.maxBuy(s, M, productId);
+    assert.ok(n >= 0 && n <= config.MAX_QTY);
+    if (n > 0) assert.ok(pf.buy(s, M, order({ productId, qty: n })).ok);
+    if (n < config.MAX_QTY) {
+      assert.strictEqual(pf.buy(s, M, order({ productId, qty: n + 1 })).error, 'cash');
+    }
+  }
+});
+
 test('保存: 読み書き、こわれたデータ、使えない保存先', () => {
   const mem = {};
   const st = store.create({ getItem: k => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = v; }, removeItem: k => { delete mem[k]; } });

@@ -54,6 +54,11 @@
     return v.toLocaleString('ja-JP', { maximumFractionDigits: 2 });
   }
 
+  function leftMargin(ticks, width) {
+    var longest = ticks.reduce(function (len, t) { return Math.max(len, shortYen(t).length); }, 0);
+    return Math.min(Math.max(62, longest * 9 + 14), width - 196);
+  }
+
   // 折れ線を el の中に描く。
   // opts: { points: [{ label, value }], format(v), color, baseline: { value, label },
   //         startIndex: 数（「開始」のたての線）, marks: [{ index, text }], height }
@@ -61,11 +66,12 @@
     var points = opts.points;
     var W = Math.max(el.clientWidth || 600, 260);
     var H = opts.height || (W < 480 ? 190 : 230);
-    var m = { top: 14, right: 16, bottom: 26, left: 62 };
-    var w = W - m.left - m.right;
+    var m = { top: 14, right: 16, bottom: 26 };
     var h = H - m.top - m.bottom;
     var values = points.map(function (p) { return p.value; });
     var sc = scale(values, h, opts.baseline ? [opts.baseline.value] : []);
+    m.left = leftMargin(sc.ticks, W);
+    var w = W - m.left - m.right;
     var color = opts.color || '#257de0';
     var n = points.length;
     function x(i) { return n > 1 ? (i / (n - 1)) * w : w / 2; }
@@ -194,7 +200,7 @@
     el.appendChild(legend);
   }
 
-  var api = { scale: scale, linePath: linePath, shortYen: shortYen, renderLine: renderLine, renderStack: renderStack };
+  var api = { scale: scale, linePath: linePath, shortYen: shortYen, leftMargin: leftMargin, renderLine: renderLine, renderStack: renderStack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { chart: api });
 })(typeof self !== 'undefined' ? self : this);

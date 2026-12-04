@@ -109,9 +109,9 @@
   function maxBuy(state, market, productId) {
     var price = marketLib.priceAt(market, productId, state.month);
     if (!price) return 0;
-    var n = Math.floor(state.cash / price);
+    var n = Math.min(Math.floor(state.cash / price) + 1, config.MAX_QTY);
     while (n > 0 && yen(price * n) > state.cash) n--;
-    return Math.min(n, config.MAX_QTY);
+    return n;
   }
 
   function valuation(state, market, month) {

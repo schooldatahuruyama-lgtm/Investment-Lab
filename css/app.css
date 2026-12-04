@@ -222,3 +222,15 @@ textarea { width: 100%; border: 1px solid #b9c2d0; border-radius: 10px; padding:
 .choice input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .choice input:focus-visible + span, .btn:focus-visible, .row:focus-visible, .nav button:focus-visible, .lesson-card:focus-visible { outline: 3px solid #7ea2f5; outline-offset: 2px; }
 .questions { display: grid; gap: 6px; padding-left: 1.2em; list-style: disc; }
+
+/* ---- 操作時の表示 ---- */
+.practice-wrap { grid-column: 1 / -1; }
+.app-notices:not(:empty) { display: grid; gap: 8px; padding: 8px 16px 0; }
+.app-notices .btn { margin-top: 8px; }
+.finish-notice { margin-bottom: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.earnings-table .tbl th, .earnings-table .tbl td { white-space: normal; }
+.qty .qty-input { min-width: 0; }
+.tablev > .table-toggle { min-height: 44px; }
+
+@media (max-width: 380px) { .clock .total { display: none; } }
