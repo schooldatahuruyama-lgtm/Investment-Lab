@@ -3,13 +3,18 @@
     ".read": false,
     ".write": false,
     "teachers": {
-      "$uid": { ".read": "auth != null && auth.uid === $uid" }
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid"
+      }
     },
     "teacherRooms": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid",
-        "$room": { ".validate": "newData.val() === true && $room.matches(/^[A-Za-z0-9]{20}$/)" }
+        "$room": {
+          ".validate": "newData.val() === true && $room.matches(/^[A-Za-z0-9]{20}$/)"
+        },
+        ".validate": "newData.hasChildren()"
       }
     },
     "codes": {
@@ -17,8 +22,12 @@
         ".read": "auth != null",
         ".write": "auth != null && ((!data.exists() && newData.exists() && root.child('teachers').child(auth.uid).val() === true && newData.parent().parent().child('rooms').child(newData.child('room').val()).child('meta').child('owner').val() === auth.uid && newData.parent().parent().child('rooms').child(newData.child('room').val()).child('meta').child('code').val() === $code) || (data.exists() && !newData.exists() && (root.child('rooms').child(data.child('room').val()).child('meta').child('owner').val() === auth.uid || !root.child('rooms').child(data.child('room').val()).child('meta').exists())))",
         ".validate": "$code.matches(/^[A-HJ-NP-Z2-9]{6}$/) && newData.hasChildren(['room']) && newData.child('room').isString() && newData.child('room').val().matches(/^[A-Za-z0-9]{20}$/)",
-        "room": { ".validate": true },
-        "$other": { ".validate": false }
+        "room": {
+          ".validate": true
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     },
     "rooms": {
@@ -28,20 +37,55 @@
           ".read": "auth != null",
           ".write": "auth != null && newData.exists() && newData.child('owner').val() === auth.uid && ((!data.exists() && root.child('teachers').child(auth.uid).val() === true && $room.matches(/^[A-Za-z0-9]{20}$/)) || data.child('owner').val() === auth.uid)",
           ".validate": "newData.hasChildren(['owner', 'name', 'code', 'seed', 'months', 'cash', 'pace', 'month', 'createdAt', 'expiresAt']) && (!data.exists() || (newData.child('code').val() === data.child('code').val() && newData.child('seed').val() === data.child('seed').val() && newData.child('months').val() === data.child('months').val() && newData.child('cash').val() === data.child('cash').val() && newData.child('month').val() >= data.child('month').val()))",
-          "owner": { ".validate": "newData.isString()" },
-          "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 30" },
-          "code": { ".validate": "newData.isString() && newData.val().matches(/^[A-HJ-NP-Z2-9]{6}$/)" },
-          "seed": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4294967295" },
-          "months": { ".validate": "newData.val() === 12 || newData.val() === 36 || newData.val() === 60" },
-          "cash": { ".validate": "newData.val() === 100000 || newData.val() === 1000000 || newData.val() === 3000000" },
-          "pace": { ".validate": "newData.val() === 'teacher' || newData.val() === 'student' || newData.val() === 'auto'" },
-          "month": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= newData.parent().child('months').val()" },
-          "products": { "$i": { ".validate": "$i.matches(/^[0-9]{1,2}$/) && newData.isString() && newData.val().length <= 20" } },
-          "forced": { "$month": { ".validate": "$month.matches(/^[0-9]{1,2}$/)", "$i": { ".validate": "$i.matches(/^[0-9]$/) && newData.isString() && newData.val().length <= 30" } } },
-          "createdAt": { ".validate": "newData.isNumber()" },
-          "expiresAt": { ".validate": "newData.isNumber()" },
-          "closed": { ".validate": "newData.isBoolean()" },
-          "$other": { ".validate": false }
+          "owner": {
+            ".validate": "newData.isString()"
+          },
+          "name": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 30 && newData.val().matches(/\\S/) && !newData.val().matches(/^\\s/) && !newData.val().matches(/\\s$/)"
+          },
+          "code": {
+            ".validate": "newData.isString() && newData.val().matches(/^[A-HJ-NP-Z2-9]{6}$/)"
+          },
+          "seed": {
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 4294967295"
+          },
+          "months": {
+            ".validate": "newData.val() === 12 || newData.val() === 36 || newData.val() === 60"
+          },
+          "cash": {
+            ".validate": "newData.val() === 100000 || newData.val() === 1000000 || newData.val() === 3000000"
+          },
+          "pace": {
+            ".validate": "newData.val() === 'teacher' || newData.val() === 'student' || newData.val() === 'auto'"
+          },
+          "month": {
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= newData.parent().child('months').val()"
+          },
+          "products": {
+            "$id": {
+              ".validate": "newData.val() === true && $id.matches(/^(s_mirai|s_aozora|s_hikari|s_green|s_minato|s_sakura|s_tsubasa|s_hoshi|f_japan|f_world|b_kokusai|d_teiki|x_union|g_gold|c_picoin)$/)"
+            }
+          },
+          "forced": {
+            "$month": {
+              ".validate": "$month.matches(/^[0-9]{1,2}$/)",
+              "$i": {
+                ".validate": "$i.matches(/^[0-9]$/) && newData.isString() && newData.val().length <= 30"
+              }
+            }
+          },
+          "createdAt": {
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0"
+          },
+          "expiresAt": {
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0"
+          },
+          "closed": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
         },
         "seats": {
           ".read": "auth != null && data.parent().child('meta').child('owner').val() === auth.uid",
@@ -56,9 +100,15 @@
             ".read": "auth != null && (data.parent().parent().child('seats').child($no).val() === auth.uid || data.parent().parent().child('meta').child('owner').val() === auth.uid)",
             ".write": "auth != null && ((newData.exists() && data.parent().parent().child('seats').child($no).val() === auth.uid) || (!newData.exists() && data.parent().parent().child('meta').child('owner').val() === auth.uid))",
             ".validate": "newData.hasChildren(['state', 'updatedAt'])",
-            "state": { ".validate": "newData.isString() && newData.val().length <= 200000" },
-            "updatedAt": { ".validate": "newData.isNumber()" },
-            "$other": { ".validate": false }
+            "state": {
+              ".validate": "newData.isString() && newData.val().length <= 200000"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
           }
         },
         "summary": {
@@ -67,11 +117,21 @@
             ".read": "auth != null && data.parent().parent().child('seats').child($no).val() === auth.uid",
             ".write": "auth != null && ((newData.exists() && data.parent().parent().child('seats').child($no).val() === auth.uid) || (!newData.exists() && data.parent().parent().child('meta').child('owner').val() === auth.uid))",
             ".validate": "newData.hasChildren(['month', 'trades', 'reflections', 'updatedAt'])",
-            "month": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 60" },
-            "trades": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
-            "reflections": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000" },
-            "updatedAt": { ".validate": "newData.isNumber()" },
-            "$other": { ".validate": false }
+            "month": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 60"
+            },
+            "trades": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000"
+            },
+            "reflections": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
           }
         },
         "evals": {
