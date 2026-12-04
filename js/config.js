@@ -18,6 +18,7 @@
     RATE_MAX: 0.03,
     NOTE_MAX: 200,                    // 理由・ふり返りの文字数の上限
     PRICE_FLOOR: 1,                   // 価格の下限（円）
+    MAX_MONEY: 1e12,                 // 保存する金額の上限（円）
     MAX_QTY: 10000000,                // 1 回の数量の上限
     CONCENTRATION_WARN: 0.6           // 1 商品がこの割合をこえたら知らせる
   };

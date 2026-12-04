@@ -14,22 +14,35 @@
 
   // values の最小・最大から、目盛りと y 座標の関数を作る。extra は目盛りに入れたい値（基準の線など）。
   function scale(values, height, extra, minStep) {
-    var all = values.concat(extra || []).filter(function (v) { return typeof v === 'number' && isFinite(v); });
-    if (!all.length) all = [0, 1];
-    var min = Math.min.apply(null, all);
-    var max = Math.max.apply(null, all);
+    function axis(lo, hi, step, ticks) {
+      return {
+        min: lo, max: hi, step: step, ticks: ticks,
+        y: function (v) { return height - ((v - lo) / (hi - lo)) * height; }
+      };
+    }
+
+    var all = values.concat(extra || []).filter(Number.isFinite);
+    if (!all.length) return axis(0, 1, 1, [0, 1]);
+    var min = all[0];
+    var max = all[0];
+    all.forEach(function (v) { min = Math.min(min, v); max = Math.max(max, v); });
     if (max === min) { var pad = Math.abs(max) * 0.05 || 1; min -= pad; max += pad; }
     var step = niceStep(max - min, 4);
     if (minStep !== undefined) step = Math.max(step, minStep);
-    var lo = Math.floor(min / step) * step;
-    var hi = Math.ceil(max / step) * step;
-    if (lo < 0 && min >= 0) lo = 0;
-    var ticks = [];
-    for (var t = lo; t <= hi + step * 1e-6; t += step) ticks.push(Math.round(t / step) * step);
-    return {
-      min: lo, max: hi, step: step, ticks: ticks,
-      y: function (v) { return height - ((v - lo) / (hi - lo)) * height; }
-    };
+    for (var attempt = 0; attempt < 60; attempt++, step *= 2) {
+      if (!Number.isFinite(step) || step <= 0) break;
+      var first = Math.floor(min / step);
+      var last = Math.ceil(max / step);
+      var lo = first * step;
+      var hi = last * step;
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(hi - lo)) break;
+      var count = last - first + 1;
+      if (count > 12 || hi <= lo) continue;
+      var ticks = [];
+      for (var i = 0; i < count; i++) ticks.push((first + i) * step);
+      return axis(lo, hi, step, ticks);
+    }
+    return axis(0, 1, 1, [0, 1]);
   }
 
   function linePath(values, width, height, sc) {

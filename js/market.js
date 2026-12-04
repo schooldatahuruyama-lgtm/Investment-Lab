@@ -86,13 +86,14 @@
     }
 
     // --- 金利（定期預金） ---
-    var rates = [config.RATE_START];
-    for (i = 0; i < steps; i++) {
-      var rate = rates[i];
+    var rates = [];
+    var rate = config.RATE_START;
+    for (i = 0; i <= steps; i++) {
       events[i].forEach(function (ev) {
         if (ev.tpl.effects.rate) rate += ev.tpl.effects.rate * Math.max(ev.k, 0);
       });
-      rates.push(clamp(rate, config.RATE_MIN, config.RATE_MAX));
+      rate = clamp(rate, config.RATE_MIN, config.RATE_MAX);
+      rates.push(rate);
     }
 
     // --- 市場全体の動き ---
@@ -156,7 +157,7 @@
       var list = [];
       for (i = 0; i <= steps; i++) {
         var v = p.start * Math.exp(logs[i] - logs[H]);
-        v = Math.max(config.PRICE_FLOOR, roundTo(v, p.digits || 0));
+        v = Math.max(config.PRICE_FLOOR, Math.round(v));
         list.push(v);
       }
       if (p.type === 'deposit') for (i = 1; i <= steps; i++) list[i] = Math.max(list[i], list[i - 1]);

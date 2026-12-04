@@ -26,7 +26,7 @@ test('平均の買値と、全部売ると保有から消えること', () => {
   s = pf.advance(s, M);
   const p1 = market.priceAt(M, 's_aozora', 1);
   s = pf.buy(s, M, order({ qty: 30 })).state;
-  assert.ok(Math.abs(s.holdings.s_aozora.avgCost - (1800 * 10 + p1 * 30) / 40) < 1e-9);
+  assert.strictEqual(pf.valuation(s, M).items[0].avgCost, (1800 * 10 + p1 * 30) / 40);
   const before = pf.valuation(s, M).total;
   const r = pf.sell(s, M, order({ qty: 40, reasons: ['living'] }));
   assert.ok(r.ok);
@@ -115,15 +115,59 @@ test('買える最大の数量、評価、集中度、その後の値動き、�
   assert.strictEqual(pf.reasonCounts(s).find(r => r.id === 'growth').count, 1);
 });
 
-test('代金を丸めると現金ちょうどになる数量も買える', () => {
-  const productId = 'x_union';
-  const prices = M.prices[productId].slice();
-  prices[M.history] = 142.05;
-  const m = { ...M, prices: { ...M.prices, [productId]: prices } };
-  const s = pf.newGame({ seed: M.seed, months: M.months, cash: 142 });
-  assert.strictEqual(pf.maxBuy(s, m, productId), 1);
-  assert.ok(pf.buy(s, m, order({ productId, qty: 1 })).ok);
-  assert.strictEqual(pf.buy(s, m, order({ productId, qty: 2 })).error, 'cash');
+test('外貨を同じ月に 1 口ずつ買って一括で売っても、資産は変わらない', () => {
+  const m = market.generateMarket(1, 12);
+  const initial = pf.advance(fresh(), m);
+  const o = order({ productId: 'x_union', qty: 1 });
+  const first = pf.buy(initial, m, o);
+  assert.ok(first.ok);
+  assert.strictEqual(pf.valuation(first.state, m).total, initial.cash);
+  const second = pf.buy(first.state, m, o);
+  assert.ok(second.ok);
+  assert.strictEqual(pf.valuation(second.state, m).total, initial.cash);
+  const sold = pf.sell(second.state, m, { ...o, qty: 2 });
+  assert.ok(sold.ok);
+  assert.strictEqual(sold.state.cash, initial.cash);
+});
+
+test('月を進めずに 300 回売買しても総資産は変わらない', () => {
+  const rng = require('../js/rng.js').create(3);
+  const data = require('../js/data.js');
+  let s = fresh();
+  for (let i = 0; i < 300; i++) {
+    const available = data.PRODUCTS.filter(p => s.holdings[p.id] || pf.maxBuy(s, M, p.id) > 0);
+    const productId = rng.pick(available).id;
+    const h = s.holdings[productId];
+    const max = pf.maxBuy(s, M, productId);
+    const sell = h && (max === 0 || rng.next() < 0.5);
+    const qty = rng.int(1, sell ? h.qty : max);
+    const r = (sell ? pf.sell : pf.buy)(s, M, order({ productId, qty }));
+    assert.ok(r.ok);
+    s = r.state;
+    assert.strictEqual(pf.valuation(s, M).total, s.startCash);
+  }
+  assert.deepStrictEqual(store.validate(s), []);
+});
+
+test('一部売却では取得代金を按分し、全部売ると保有が消える', () => {
+  let s = pf.advance(pf.buy(fresh(), M, order({ qty: 2 })).state, M);
+  s = pf.buy(s, M, order({ qty: 1 })).state;
+  const original = s.holdings.s_aozora.cost;
+  s = pf.sell(s, M, order({ qty: 1 })).state;
+  const h = s.holdings.s_aozora;
+  assert.ok(Number.isInteger(h.cost) && h.cost >= 0);
+  assert.deepStrictEqual(h, { qty: 2, cost: original - Math.round(original / 3) });
+  const item = pf.valuation(s, M).items[0];
+  assert.strictEqual(item.pnl, item.value - h.cost);
+  assert.strictEqual(pf.sell(s, M, order({ qty: 2 })).state.holdings.s_aozora, undefined);
+});
+
+test('取得代金と数量が上限に近くても、按分を 1 円単位で丸める', () => {
+  const s = { ...fresh(), holdings: { s_aozora: { qty: 9999901, cost: 999999999902 } } };
+  assert.deepStrictEqual(store.validate(s), []);
+  const r = pf.sell(s, M, order({ qty: 9999751 }));
+  assert.ok(r.ok);
+  assert.deepStrictEqual(r.state.holdings.s_aozora, { qty: 150, cost: 15000149 });
 });
 
 test('200 通りの現金と商品で買える最大の数量を返す', () => {
@@ -156,7 +200,7 @@ test('保存: 読み書き、こわれたデータ、使えない保存先', () 
   assert.ok(bad(c => { c.cash = -1; }));
   assert.ok(bad(c => { c.month = 13; }));
   assert.ok(bad(c => { c.months = 7; }));
-  assert.ok(bad(c => { c.holdings.nope = { qty: 1, avgCost: 1 }; }));
+  assert.ok(bad(c => { c.holdings.nope = { qty: 1, cost: 1 }; }));
   assert.ok(bad(c => { c.holdings.s_aozora.qty = -3; }));
   assert.ok(bad(c => { c.trades.push(c.trades[0]); }));
   assert.ok(bad(c => { c.assetHistory.push(1); }));
@@ -168,4 +212,58 @@ test('保存: 読み書き、こわれたデータ、使えない保存先', () 
   assert.strictEqual(dead.available(), false);
   assert.strictEqual(dead.save(s), false);
   assert.ok(dead.load().empty);
+});
+
+
+test('買い足せる数は、保有数と合わせて数量の上限まで', () => {
+  const s = { ...fresh(), holdings: { s_aozora: { qty: config.MAX_QTY - 1, cost: 0 } } };
+  assert.strictEqual(pf.maxBuy(s, M, 's_aozora'), 1);
+  assert.strictEqual(pf.buy(s, M, order({ qty: 2 })).error, 'qty');
+  const r = pf.buy(s, M, order({ qty: 1 }));
+  assert.ok(r.ok);
+  assert.deepStrictEqual(store.validate(r.state), []);
+  assert.strictEqual(pf.maxBuy(r.state, M, 's_aozora'), 0);
+});
+
+test('保存: 金額と数量の範囲を確かめる', () => {
+  const s = pf.buy(fresh(), M, order()).state;
+  for (const value of [Number.MAX_VALUE, 1e13, 1.5, -1]) {
+    assert.ok(store.validate({ ...s, assetHistory: [value] }).includes('assetHistory'));
+    assert.ok(store.validate({ ...s, cash: value }).includes('cash'));
+    assert.ok(store.validate({ ...s, holdings: { s_aozora: { qty: 1, cost: value } } }).includes('保有: s_aozora'));
+    assert.ok(store.validate({ ...s, trades: [{ ...s.trades[0], price: value }] }).includes('取引 0'));
+  }
+  assert.ok(store.validate({ ...s, startCash: 123 }).includes('startCash'));
+  const qty = config.MAX_QTY + 1;
+  assert.ok(store.validate({ ...s, holdings: { s_aozora: { qty, cost: 0 } } }).includes('保有: s_aozora'));
+  assert.ok(store.validate({ ...s, trades: [{ ...s.trades[0], qty }] }).includes('取引 0'));
+});
+
+test('保存: 取引の月は今の月までで、順番に小さくならない', () => {
+  const s = pf.buy(fresh(), M, order()).state;
+  assert.ok(store.validate({ ...s, trades: [{ ...s.trades[0], month: 3 }] }).includes('取引 0'));
+  const next = pf.buy(pf.advance(s, M), M, order()).state;
+  assert.deepStrictEqual(store.validate(next), []);
+  assert.ok(store.validate({ ...next, trades: next.trades.slice().reverse() }).includes('取引 1'));
+});
+
+test('終了の印がなくても、最後の月では保存データの検証と売買で拒否する', () => {
+  let s = pf.buy(fresh(), M, order()).state;
+  while (s.month < s.months) s = pf.advance(s, M);
+  s.finished = false;
+  assert.ok(store.validate(s).includes('finished'));
+  assert.strictEqual(pf.buy(s, M, order()).error, 'finished');
+  assert.strictEqual(pf.sell(s, M, order()).error, 'finished');
+});
+
+test('保存: 理由の中身を確かめ、売買時には重複する理由を取りのぞく', () => {
+  const o = order({ reasons: ['growth', 'other', 'growth', 'other'], note: ' 理由を書く ' });
+  const r = pf.buy(fresh(), M, o);
+  assert.ok(r.ok);
+  const s = r.state;
+  assert.deepStrictEqual(s.trades[0].reasons, ['growth', 'other']);
+  assert.deepStrictEqual(store.validate(s), []);
+  for (const reasons of [[], ['bogus'], ['other'], ['growth', 'growth']]) {
+    assert.ok(store.validate({ ...s, trades: [{ ...s.trades[0], reasons, note: ' ' }] }).includes('取引 0'));
+  }
 });

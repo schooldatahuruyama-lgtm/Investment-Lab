@@ -19,7 +19,7 @@
   };
 
   // mu: 1 年の期待（対数）、idio: その商品だけのゆれ（年）、beta: 市場全体への感度、
-  // fundWeight: 業種のニュースをどれだけ受けるか（投資信託）、digits: 価格の小数のけた
+  // fundWeight: 業種のニュースをどれだけ受けるか（投資信託）
   var PRODUCTS = [
     { id: 's_mirai', type: 'stock', name: 'ミライ電機', unit: '株', sector: 'tech', risk: 4, start: 2400, mu: 0.08, idio: 0.25, beta: 1.2,
       business: '半導体やスマート家電を作る会社。新しい技術の開発にたくさんのお金を使っている。',
@@ -53,8 +53,8 @@
       desc: '国にお金を貸す債券をまとめた商品。値動きは小さい。金利が上がると価格は下がりやすい。' },
     { id: 'd_teiki', type: 'deposit', name: '定期預金', unit: '口', risk: 1, start: 10000, mu: 0, idio: 0, beta: 0,
       desc: '銀行にあずけるお金。金利の分だけ毎月少しずつ増え、減ることはない。' },
-    { id: 'x_union', type: 'fx', name: 'ユニオンドル', unit: 'ドル', risk: 3, start: 150, mu: 0, idio: 0.09, beta: 0, digits: 2,
-      desc: '外国「ユニオン連邦」のお金。円安になると円で見た価値が上がり、円高になると下がる。' },
+    { id: 'x_union', type: 'fx', name: 'ユニオンドル', unit: '口', risk: 3, start: 15000, mu: 0, idio: 0.09, beta: 0,
+      desc: '外国「ユニオン連邦」のお金。100 ユニオンドルを 1 口として売買する。円安になると円で見た価値が上がり、円高になると下がる。' },
     { id: 'g_gold', type: 'gold', name: '金（ゴールド）', unit: 'g', risk: 3, start: 12000, mu: 0.02, idio: 0.12, beta: -0.15,
       desc: '金 1 グラムの値段。利子はつかないが、世の中が不安なときに買われやすい。' },
     { id: 'c_picoin', type: 'crypto', name: 'ピコイン', unit: '枚', risk: 5, start: 50000, mu: 0.10, idio: 0.55, beta: 0.5,

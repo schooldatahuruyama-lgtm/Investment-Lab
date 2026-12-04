@@ -388,7 +388,7 @@
       var reflectionId = 'reflection-' + t.no;
       var reflection = h('textarea', { id: reflectionId, maxlength: C.NOTE_MAX, placeholder: 'ここに書く' });
       reflection.value = t.reflection;
-      var amount = positionValue(p.id, t.qty, t.month);
+      var amount = t.price * t.qty;
       out.push(h('section', { class: 'card trade' }, [
         h('div', { class: 'trade-head' }, [
           h('span', { class: 'side ' + t.side, text: t.side === 'buy' ? '買った' : '売った' }),
@@ -558,7 +558,7 @@
       h('div', { class: 'calc num' }, [
         calcRow('1' + p.unit + 'の価格', h('span', { text: price(p, MK.priceAt(market, p.id, game.month)) })),
         buying ? null : calcRow('持っている数', h('span', { text: hold.qty.toLocaleString('ja-JP') + p.unit })),
-        buying ? null : calcRow('平均の買値', h('span', { text: price(p, hold.avgCost) })),
+        buying ? null : calcRow('平均の買値', h('span', { text: price(p, hold.cost / hold.qty) })),
         calcRow(verb + '金額', amount, 'total'),
         calcRow(buying ? '買ったあとの現金' : '売ったあとの現金', cash)
       ]),
@@ -604,7 +604,7 @@
         preview = runOrder(side, game, market, { productId: p.id, qty: qty, reasons: [D.REASONS[0].id] });
       }
       var validAmount = preview && preview.ok;
-      amount.textContent = qty === null ? '―' : yen(positionValue(p.id, qty, game.month));
+      amount.textContent = qty === null ? '―' : yen(MK.priceAt(market, p.id, game.month) * qty);
       cash.textContent = validAmount ? yen(preview.state.cash) : '―';
       counter.textContent = note.value.length + ' / ' + C.NOTE_MAX;
       confirm.disabled = !checked.ok;
@@ -658,12 +658,6 @@
         first.focus();
       }
     }
-  }
-
-  function positionValue(productId, qty, month) {
-    var holdings = {};
-    holdings[productId] = { qty: qty, avgCost: MK.priceAt(market, productId, month) };
-    return PF.valuation({ cash: 0, startCash: game.startCash, holdings: holdings }, market, month).total;
   }
 
   function updateNotices() {

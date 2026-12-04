@@ -67,3 +67,19 @@ test('最小間隔を指定しなければ小数の目盛りも使う', () => {
   const { ticks } = scale([1000000, 1000001], 200);
   assert.deepEqual(ticks, [1000000, 1000000.5, 1000001]);
 });
+
+test('極端な値や有限の値がない場合も、安全な目盛りを返す', () => {
+  for (const values of [
+    [0, Number.MAX_VALUE],
+    [-Number.MAX_VALUE, Number.MAX_VALUE],
+    [1e308, 1e308],
+    [NaN, Infinity]
+  ]) {
+    const { min, max, step, ticks } = scale(values, 200);
+    assert.ok(Number.isFinite(min) && Number.isFinite(max) && Number.isFinite(step));
+    assert.ok(max > min && step > 0);
+    assert.ok(ticks.length >= 2 && ticks.length <= 12);
+    assert.ok(ticks.every(Number.isFinite));
+  }
+  assert.deepEqual(scale([NaN, Infinity], 200).ticks, [0, 1]);
+});

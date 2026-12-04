@@ -7,7 +7,6 @@
   var marketLib = node ? require('./market.js') : root.InvestLab.market;
 
   function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
-  function yen(v) { return Math.round(v); }
 
   function newGame(opts) {
     return {
@@ -44,7 +43,7 @@
 
   // 売買に共通の確認。問題があればエラーのコードを返す。
   function check(state, order) {
-    if (state.finished) return 'finished';
+    if (state.finished || state.month >= state.months) return 'finished';
     var p = data.product(order.productId);
     if (!p) return 'product';
     if (!Number.isSafeInteger(order.qty) || order.qty <= 0 || order.qty > config.MAX_QTY) return 'qty';
@@ -67,7 +66,7 @@
       productId: order.productId,
       qty: order.qty,
       price: price,
-      reasons: order.reasons.slice(),
+      reasons: Array.from(new Set(order.reasons)),
       note: (order.note || '').trim(),
       reflection: ''
     });
@@ -78,11 +77,13 @@
     var error = check(state, order);
     if (error) return { ok: false, error: error };
     var price = marketLib.priceAt(market, order.productId, state.month);
-    var cost = yen(price * order.qty);
+    var cost = price * order.qty;
     if (cost > state.cash) return { ok: false, error: 'cash' };
+    var holding = state.holdings[order.productId];
+    if (holding && holding.qty + order.qty > config.MAX_QTY) return { ok: false, error: 'qty' };
     var next = clone(state);
-    var h = next.holdings[order.productId] || { qty: 0, avgCost: 0 };
-    h.avgCost = (h.avgCost * h.qty + price * order.qty) / (h.qty + order.qty);
+    var h = next.holdings[order.productId] || { qty: 0, cost: 0 };
+    h.cost += cost;
     h.qty += order.qty;
     next.holdings[order.productId] = h;
     next.cash -= cost;
@@ -100,7 +101,13 @@
     var nh = next.holdings[order.productId];
     nh.qty -= order.qty;
     if (nh.qty === 0) delete next.holdings[order.productId];
-    next.cash += yen(price * order.qty);
+    else {
+      // 取得代金を商と余りに分け、大きな金額でも按分の丸めを正確に行う。
+      var whole = Math.floor(h.cost / h.qty);
+      var remainder = h.cost % h.qty;
+      nh.cost -= whole * order.qty + Math.round(remainder * order.qty / h.qty);
+    }
+    next.cash += price * order.qty;
     record(next, 'sell', order, price);
     return { ok: true, state: next };
   }
@@ -109,9 +116,8 @@
   function maxBuy(state, market, productId) {
     var price = marketLib.priceAt(market, productId, state.month);
     if (!price) return 0;
-    var n = Math.min(Math.floor(state.cash / price) + 1, config.MAX_QTY);
-    while (n > 0 && yen(price * n) > state.cash) n--;
-    return n;
+    var h = state.holdings[productId];
+    return Math.min(Math.floor(state.cash / price), config.MAX_QTY - (h ? h.qty : 0));
   }
 
   function valuation(state, market, month) {
@@ -121,12 +127,13 @@
     Object.keys(state.holdings).forEach(function (id) {
       var h = state.holdings[id];
       var price = marketLib.priceAt(market, id, m);
-      var value = yen(price * h.qty);
+      var value = price * h.qty;
+      var pnl = value - h.cost;
       total += value;
       items.push({
-        productId: id, qty: h.qty, avgCost: h.avgCost, price: price, value: value,
-        pnl: yen((price - h.avgCost) * h.qty),
-        pnlPct: h.avgCost > 0 ? (price / h.avgCost - 1) * 100 : 0
+        productId: id, qty: h.qty, avgCost: h.cost / h.qty, price: price, value: value,
+        pnl: pnl,
+        pnlPct: h.cost > 0 ? pnl / h.cost * 100 : 0
       });
     });
     var order = data.PRODUCTS.map(function (p) { return p.id; });

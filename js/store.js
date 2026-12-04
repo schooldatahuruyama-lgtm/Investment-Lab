@@ -6,7 +6,9 @@
   var data = node ? require('./data.js') : root.InvestLab.data;
 
   function isInt(v) { return Number.isSafeInteger(v); }
-  function isNum(v) { return typeof v === 'number' && isFinite(v); }
+  function isMoney(v) { return isInt(v) && v >= 0 && v <= config.MAX_MONEY; }
+  function isQty(v) { return isInt(v) && v > 0 && v <= config.MAX_QTY; }
+  var reasonIds = data.REASONS.map(function (r) { return r.id; });
 
   // 直す所の一覧を返す。空なら合格。
   function validate(s) {
@@ -16,30 +18,37 @@
     if (!isInt(s.seed) || s.seed < 0) errors.push('seed');
     if (config.PERIODS.indexOf(s.months) === -1) errors.push('months');
     if (!isInt(s.month) || s.month < 0 || s.month > s.months) errors.push('month');
-    if (!isNum(s.startCash) || s.startCash <= 0) errors.push('startCash');
-    if (!isNum(s.cash) || s.cash < 0) errors.push('cash');
-    if (typeof s.finished !== 'boolean') errors.push('finished');
+    if (config.CASHES.indexOf(s.startCash) === -1) errors.push('startCash');
+    if (!isMoney(s.cash)) errors.push('cash');
+    if (s.finished !== (s.month >= s.months)) errors.push('finished');
     if (!s.holdings || typeof s.holdings !== 'object' || Array.isArray(s.holdings)) errors.push('holdings');
     else Object.keys(s.holdings).forEach(function (id) {
       var h = s.holdings[id];
       if (!data.product(id)) errors.push('知らない商品: ' + id);
-      else if (!h || !isInt(h.qty) || h.qty <= 0 || !isNum(h.avgCost) || h.avgCost < 0) errors.push('保有: ' + id);
+      else if (!h || !isQty(h.qty) || !isMoney(h.cost)) errors.push('保有: ' + id);
     });
     if (!Array.isArray(s.trades)) errors.push('trades');
     else {
       var seen = {};
+      var lastMonth = 0;
       s.trades.forEach(function (t, i) {
-        var ok = t && isInt(t.no) && !seen[t.no] && isInt(t.month) && t.month >= 0 && t.month <= s.months &&
+        var ok = t && isInt(t.no) && !seen[t.no] && isInt(t.month) && t.month >= lastMonth && t.month <= s.month &&
           (t.side === 'buy' || t.side === 'sell') && data.product(t.productId) &&
-          isInt(t.qty) && t.qty > 0 && isNum(t.price) && t.price > 0 &&
+          isQty(t.qty) && isMoney(t.price) && t.price > 0 &&
           Array.isArray(t.reasons) && typeof t.note === 'string' && typeof t.reflection === 'string' &&
+          t.reasons.length > 0 && new Set(t.reasons).size === t.reasons.length &&
+          t.reasons.every(function (id) { return reasonIds.indexOf(id) !== -1; }) &&
+          (t.reasons.indexOf('other') === -1 || t.note.trim() !== '') &&
           t.note.length <= config.NOTE_MAX && t.reflection.length <= config.NOTE_MAX;
         if (!ok) errors.push('取引 ' + i);
-        else seen[t.no] = true;
+        else {
+          seen[t.no] = true;
+          lastMonth = t.month;
+        }
       });
     }
     if (!Array.isArray(s.assetHistory) || s.assetHistory.length !== (isInt(s.month) ? s.month + 1 : -1) ||
-        !s.assetHistory.every(function (v) { return isNum(v) && v >= 0; })) errors.push('assetHistory');
+        !s.assetHistory.every(isMoney)) errors.push('assetHistory');
     return errors;
   }
 

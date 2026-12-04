@@ -22,12 +22,12 @@ test('期間 12・36・60 で長さが合い、開始の価格がそろう', () 
   });
 });
 
-test('100 個の種で 60 か月: 価格はすべて有限で下限以上、預金は下がらない', () => {
+test('100 個の種で 60 か月: 価格はすべて整数で下限以上、預金は下がらない', () => {
   for (let seed = 1; seed <= 100; seed++) {
     const m = market.generateMarket(seed * 7919, 60);
     data.PRODUCTS.forEach(p => {
       m.prices[p.id].forEach((v, i) => {
-        assert.ok(Number.isFinite(v) && v >= config.PRICE_FLOOR, p.id + ' ' + v);
+        assert.ok(Number.isInteger(v) && v >= config.PRICE_FLOOR, p.id + ' ' + v);
         if (p.type === 'deposit' && i > 0) assert.ok(v >= m.prices[p.id][i - 1]);
       });
     });
@@ -108,4 +108,30 @@ test('series と changePct', () => {
 test('先生がニュースを起こす場所（Phase 2 用）', () => {
   const m = market.generateMarket(3, 12, { forced: { 2: ['recession'] } });
   assert.ok(market.newsAt(m, 2).some(n => n.id === 'recession'));
+});
+
+test('金利のニュースはその月の金利と翌月までの預金価格に反映される', () => {
+  let larger = 0;
+  for (let seed = 1; seed <= 100; seed++) {
+    const m = market.generateMarket(seed, 12, { forced: { 0: ['rate_up'], 12: ['rate_up'] }, debug: true });
+    const h = m.history;
+    const prices = m.prices.d_teiki;
+    assert.strictEqual(m.rates.length, h + m.months + 1);
+    m.debug.forEach((events, i) => {
+      const before = i === 0 ? config.RATE_START : m.rates[i - 1];
+      const change = events.reduce((sum, ev) => sum + (ev.tpl.effects.rate || 0) * Math.max(ev.k, 0), 0);
+      assert.ok(Math.abs(m.rates[i] - Math.max(config.RATE_MIN, Math.min(config.RATE_MAX, before + change))) < 1e-12);
+      if (events.every(ev => !ev.tpl.effects.rate)) assert.strictEqual(m.rates[i], before);
+    });
+    const raised = m.debug[h].find(ev => ev.id === 'rate_up');
+    if (raised.k <= 0 || m.debug[h].some(ev => ev.id === 'rate_down') || m.rates[h - 1] === config.RATE_MAX) continue;
+    assert.ok(m.rates[h] > m.rates[h - 1]);
+    const previousGain = prices[h] - prices[h - 1];
+    const gain = prices[h + 1] - prices[h];
+    assert.strictEqual(gain, Math.round(prices[h] * m.rates[h] / 12));
+    assert.ok(gain >= previousGain);
+    const oldRateGain = Math.round(prices[h] * m.rates[h - 1] / 12);
+    if (gain > oldRateGain) larger++;
+  }
+  assert.ok(larger > 0);
 });
