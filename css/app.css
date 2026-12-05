@@ -277,3 +277,22 @@ a.linkish { color: var(--accent); font-weight: 700; }
 .check small { display: block; font-weight: 400; font-size: 15px; color: var(--sub); }
 .group-label { font-size: 16px; color: var(--sub); margin: 8px 0 4px; }
 .timer { font-size: 28px; font-weight: 700; color: var(--accent); }
+
+  /* ---- Phase 3 で css/app.css に足す部品 ---- */
+  .ledger { display: grid; gap: 2px; font-size: 18px; }
+  .ledger-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .ledger-row:first-child { border-top: 0; }
+  .ledger-row .minus { color: #3d4756; }
+  .ledger-row .num { white-space: nowrap; }
+  .ledger-row.total { border-top: 2px solid #9aa5b5; font-weight: 700; font-size: 20px; }
+  .ledger-sub { font-size: 15px; color: var(--sub); }
+  .gauge { height: 14px; background: #eef1f6; border-radius: 7px; overflow: hidden; position: relative; }
+  .gauge > span { display: block; height: 100%; background: var(--accent); }
+  .gauge-mark { font-size: 15px; color: var(--sub); display: flex; justify-content: space-between; }
+  .event { border: 1px solid #b9c2d0; border-left: 6px solid var(--accent); border-radius: 10px; padding: 10px 14px; background: #fff; }
+  .event-title { font-weight: 700; }
+  .debt { border: 2px solid #b4541a; border-radius: 10px; padding: 10px 14px; background: #fff7f0; color: #7a3608; }
+  .stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .stepper .hint { flex: 1 1 max-content; }
+  .stepper button { min-width: 48px; min-height: 48px; border: 1px solid #b9c2d0; border-radius: 10px; background: #fff; font-size: 22px; font-weight: 700; }
+  .stepper output { min-width: 4em; text-align: center; font-size: 22px; font-weight: 700; }

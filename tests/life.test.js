@@ -11,6 +11,8 @@ const room = require('../js/room.js');
 const cloud = require('../js/cloud.js');
 const session = require('../js/session.js');
 const assess = require('../js/assess.js');
+const app = require('../js/app.js')._test;
+const teacherScreen = require('../js/teacher.js')._test;
 
 const deposit = 'd_teiki';
 const stock = 's_mirai';
@@ -53,6 +55,8 @@ test('両モード・全くらし方・20 種で 60 か月の現金と借り入�
             assert.equal(next.cash, state.cash + pay.net + (row.event?.amount || 0) -
               row.living - spent + row.borrowed - row.repaid);
             assert.equal(next.life.debt, state.life.debt + row.interest + row.borrowed - row.repaid);
+            assert.equal(row.cash, next.cash);
+            assert.equal(row.debt, next.life.debt);
             assert.ok(next.cash >= 0 && next.life.debt >= 0);
             assert.equal(next.assetHistory[month], portfolio.valuation(next, marketData).netWorth);
             state = next;
@@ -221,7 +225,15 @@ test('保存は家計の形、積立の理由と文を検証する', () => {
     assert.deepEqual(store.validate(state), []);
     assert.equal(local.save(state), true);
     assert.deepEqual(local.load().state, state);
+    const legacy = JSON.parse(JSON.stringify(state));
+    delete legacy.life.ledger[0].cash;
+    delete legacy.life.ledger[0].debt;
+    assert.deepEqual(store.validate(legacy), []);
+    assert.equal(life.ledgerHistory(legacy)[0].cash, undefined);
+    assert.equal(life.ledgerHistory(legacy)[0].debt, undefined);
     for (const change of [
+      (s) => { s.life.ledger[0].cash = -1; },
+      (s) => { s.life.ledger[0].debt = null; },
       (s) => { s.life.ledger = []; },
       (s) => { s.life.ledger[0].month = 2; },
       (s) => { s.life.ledger[0].living = 0.5; },
@@ -256,7 +268,7 @@ test('終わりの集計では売った分を手動と積立の数量比で引�
   const first = portfolio.advance(plan(start, item(stock, 2)), prices);
   const sold = portfolio.sell(first, prices, order(stock, 1)).state;
   assert.deepEqual(life.summary(sold, prices), {
-    months: 1, income: 187200, living: 150000, events: 0, taxPaid: 18000, saleTax: 40,
+    months: 1, income: 187200, living: 150000, events: 0, eventExpenses: 0, eventIncome: 0, taxPaid: 18000, saleTax: 40,
     planSpent: 2800, planValue: 2100, debt: 0, netWorth: life.netWorth(sold, prices)
   });
   assert.equal(life.emergencyMonths(sold), 0.9);
@@ -277,13 +289,55 @@ test('モード付きルームに参加し、再参加では保存済みのく�
     assert.equal(joined.state.mode, mode);
     assert.equal(joined.state.life.style, 'low');
     assert.deepEqual((await session.join(student, { ...options, style: 'high' })).state, joined.state);
+    const ownSeat = room.paths.seat(created.room, 1);
+    const assignedUid = await teacher.get(ownSeat);
+    await assert.rejects(session.join(student, { ...options, style: 'missing' }), { code: 'invalid' });
+    assert.equal(await teacher.get(ownSeat), assignedUid);
+    await teacher.remove(ownSeat);
+    await assert.rejects(session.join(student, { ...options, style: 'missing' }), { code: 'invalid' });
+    assert.equal(await teacher.get(ownSeat), null);
+    const skipChoice = () => assert.fail('保存済みのときはくらし方を聞かない');
+    assert.deepEqual((await session.join(student, { ...options, chooseStyle: skipChoice })).state, joined.state);
     const newSeat = { ...options, no: 2, storage: storage() };
     await assert.rejects(session.join(student, { ...newSeat, style: 'missing' }), { code: 'invalid' });
     assert.equal(await teacher.get(room.paths.seat(created.room, 2)), null);
     assert.equal((await session.join(other, newSeat)).state.life.style, 'mid');
     const sync = session.createSync(student, { ...options, room: created.room, meta: created.meta });
     assert.equal((await sync.save(joined.state)).status, 'sent');
-    assert.deepEqual((await session.join(student, { ...options, storage: storage(), style: 'high' })).state, joined.state);
+    await teacher.remove(ownSeat);
+    let remoteChoices = 0;
+    assert.deepEqual((await session.join(other, { ...options, storage: storage(), async chooseStyle() {
+      remoteChoices++;
+      assert.equal(await teacher.get(ownSeat), null);
+      return 'high';
+    } })).state, joined.state);
+    assert.equal(remoteChoices, 1);
+    const fresh = { ...options, no: 3, storage: storage() };
+    const seat = room.paths.seat(created.room, 3);
+    const writes = [];
+    const trackedStudent = { ...student, set(path, value) {
+      writes.push(path);
+      return student.set(path, value);
+    } };
+    assert.equal(await session.join(trackedStudent, { ...fresh, async chooseStyle() {
+      assert.equal(await teacher.get(seat), null);
+      return null;
+    } }), null);
+    await assert.rejects(session.join(trackedStudent, { ...fresh, chooseStyle: () => 'missing' }), { code: 'invalid' });
+    assert.deepEqual(writes, []);
+    assert.equal(await teacher.get(seat), null);
+    assert.equal(fresh.storage.getItem(session.currentKey), undefined);
+    let choices = 0;
+    const chosen = await session.join(student, { ...fresh, async chooseStyle() {
+      choices++;
+      assert.equal(await teacher.get(seat), null);
+      assert.equal(session.localRecord(fresh.storage, created.room, 3, created.meta), null);
+      assert.equal(fresh.storage.getItem(session.currentKey), undefined);
+      assert.equal(await teacher.get(room.paths.student(created.room, 3)), null);
+      return 'high';
+    } });
+    assert.equal(choices, 1);
+    assert.equal(chosen.state.life.style, 'high');
     const mismatch = { ...joined.state, mode: mode === 'life' ? 'saving' : 'life' };
     assert.deepEqual(room.unpackState(room.packState(mismatch), created.meta), { broken: true });
     const path = room.paths.meta(created.room);
@@ -293,7 +347,8 @@ test('モード付きルームに参加し、再参加では保存済みのく�
   await assert.rejects(session.createRoom(teacher, { ...settings, mode: 'unknown' }), { code: 'invalid' });
   const normal = await session.createRoom(teacher, { ...settings, random: () => 0.8 });
   const joined = await session.join(student, { code: normal.meta.code, no: 1, storage: storage(), now: 1000,
-    get style() { throw new Error('投資モードではくらし方を参照しない'); } });
+    get style() { throw new Error('投資モードではくらし方を参照しない'); },
+    chooseStyle() { assert.fail('投資モードではくらし方を聞かない'); } });
   assert.equal(joined.state.life, undefined);
   await assert.rejects(teacher.set(room.paths.meta(normal.room) + '/mode', 'life'), { code: 'permission' });
   for (const mode of ['unknown', 'invest']) {
@@ -318,4 +373,147 @@ test('積立は知識の商品の種類に入り、判断力などから除く�
   assert.equal(report.reference.debt, 1000);
   assert.equal(report.reference.netWorth, life.netWorth(state, prices));
   assert.ok(assess.csvTrades([{ no: 1, state, market: prices }], {}).includes(data.AUTO_REASON.label));
+});
+
+
+test('今月の家計は手取り、できごと、積立、負債の動きを現金の増減に反映する', () => {
+  const seed = 123;
+  const marketData = market.generateMarket(seed, 12);
+  const events = [null, null, { id: 'move', amount: -220000 }, { id: 'jobloss', amount: 0 },
+    null, null, { id: 'gift', amount: 40000 }];
+  let state = plan(game({ seed, mode: 'life', style: 'high' }), item(deposit, 1), item(stock, 1000));
+  assert.deepEqual(app.budgetRows(state), []);
+  assert.deepEqual(app.eventMessages(state), { title: '', body: '', jobLoss: '' });
+  for (let month = 1; month <= 6; month++) {
+    const next = life.step(state, marketData, events);
+    const rows = app.budgetRows(next);
+    const total = rows.at(-1)[1];
+    assert.equal(total, rows.slice(0, -1).reduce((sum, [, amount]) => sum + amount, 0));
+    assert.equal(total, next.cash - state.cash);
+    const values = Object.fromEntries(rows);
+    const messages = app.eventMessages(next);
+    if (month === 1) {
+      assert.equal(values['税金（所得税・住民税）'], -18000);
+      assert.equal(values['社会保険料'], -34800);
+      assert.equal(values['生活費（ゆとり）'], -175000);
+      assert.equal(values['積立で買った分'], -market.priceAt(marketData, deposit, 1));
+      assert.deepEqual(app.planFailures(next.life.ledger[0]), [data.product(stock).name + ' は、現金が足りず、今月は買えませんでした']);
+    }
+    if (month === 2) {
+      assert.equal(values['できごと（引っこしをした）'], -220000);
+      assert.match(messages.body, /出費 220,000円/);
+    }
+    if (month >= 3 && month <= 5) {
+      assert.match(messages.jobLoss, new RegExp('あと ' + (5 - month) + ' か月'));
+      assert.ok(values['借り入れの利子'] < 0);
+    }
+    if (month === 6) {
+      assert.equal(messages.jobLoss, '');
+      assert.match(messages.body, /収入 40,000円/);
+      assert.equal(values['ボーナス'], 240000);
+      assert.equal(values['税金（所得税・住民税）'], -36000);
+      assert.equal(values['社会保険料'], -69600);
+    }
+    state = next;
+  }
+  const history = life.ledgerHistory(state);
+  assert.deepEqual(history.map((row) => row.month), [6, 5, 4, 3, 2, 1]);
+  assert.equal(history[0].net, 374400);
+  assert.equal(history[0].cash, state.cash);
+  assert.equal(history[0].debt, state.life.debt);
+});
+
+test('生活防衛資金は 0・3・6 か月超を表示し、ゲージは 100% で止まる', () => {
+  for (const [cash, months, width] of [[0, 0, 0], [450000, 3, 50], [1050000, 7, 100]]) {
+    assert.deepEqual(app.emergency(game({ cash })), {
+      months, width, label: '生活費の ' + months + ' か月分。目安は 3 か月分'
+    });
+  }
+});
+
+test('積立欄は 0 で保存できず、件数上限と数量変更、取り消しを扱う', () => {
+  assert.equal(app.planSaveDisabled(0, false), true);
+  assert.equal(app.planSaveDisabled(1, false), false);
+  assert.equal(app.planSaveDisabled(1, true), true);
+  const products = data.PRODUCTS.slice(0, 6);
+  const state = plan(game(), ...products.slice(0, 5).map((product) => item(product.id, 1)));
+  assert.equal(app.planChange(state, products[5].id, 1).message, '積立できる商品は 5 つまでです。');
+  const changed = app.planChange(state, products[1].id, 3).state;
+  assert.deepEqual(changed.life.plan[1], item(products[1].id, 3));
+  assert.equal(state.life.plan[1].qty, 1);
+  assert.deepEqual(app.planChange(changed, products[1].id, 0).state.life.plan,
+    state.life.plan.filter((entry) => entry.productId !== products[1].id));
+});
+
+test('モードごとに開始時の項目、参加時のくらし方、先生の表示を切り替える', () => {
+  assert.deepEqual(app.setupMode('invest'), { household: false, cashLabel: 'はじめの資金', cash: config.DEFAULT_CASH });
+  assert.deepEqual(teacherScreen.modeChoices(), [
+    ['invest', '投資を体験する', 'はじめの資金で売買'],
+    ['saving', '資産形成', '給料から貯金と積立'],
+    ['life', '人生設計', 'できごとも起きる']
+  ]);
+  for (const [mode, name] of [['saving', '資産形成'], ['life', '人生設計']]) {
+    assert.deepEqual(app.setupMode(mode), { household: true, cashLabel: 'はじめの貯金', cash: 100000 });
+    assert.equal(session.needsStyle({ mode }, null), true);
+    assert.equal(session.needsStyle({ mode }, game({ mode })), false);
+    assert.equal(teacherScreen.modeName({ mode }), name);
+    assert.match(teacherScreen.createMessage({ code: 'permission' }, mode), /Firebase の決まりを新しくする/);
+    assert.equal(teacherScreen.createMessage({ code: 'network' }, mode), '通信できません。');
+  }
+  assert.equal(session.needsStyle({ mode: 'invest' }, null), false);
+  assert.equal(teacherScreen.modeName({ mode: 'invest' }), '');
+  assert.equal(teacherScreen.createMessage({ code: 'permission' }, 'invest'),
+    'この操作は許可されていません。もう一度ログインしてください。');
+});
+
+test('売却の確認は利益がある場合だけ税額を出し、積立の取引は自動の理由を使う', () => {
+  const trade = order(stock, 2);
+  const held = portfolio.buy(game(), prices, trade).state;
+  for (const [month, message] of [[0, ''], [1, 'もうけ 800円にかかる税金（約 20%）: 160円'], [2, '']]) {
+    const state = { ...held, month };
+    assert.equal(app.saleTaxText(state, prices, trade, portfolio.sell(state, prices, trade)), message);
+  }
+  assert.equal(app.autoReason({ auto: true }), data.AUTO_REASON.label);
+  assert.equal(app.autoReason({}), '');
+});
+
+
+test('積立の見送り理由を記録し、理由のない月の記録も読み込める', () => {
+  const events = [null, { id: 'move', amount: -84000 }, { id: 'gift', amount: 40000 }];
+  const limited = plan(game({ mode: 'life' }), item(deposit, 1), item(stock, 1000));
+  limited.holdings[deposit] = { qty: config.MAX_QTY, cost: 1000 };
+  const next = life.step(limited, prices, events);
+  assert.deepEqual(next.life.ledger[0].plan.map((entry) => entry.reason), ['limit', 'cash']);
+  assert.deepEqual(store.validate(next), []);
+  assert.deepEqual(life.ledgerHistory(next)[0].planFailures, [
+    data.product(deposit).name + ' は、持てる上限に達しているため、今月は買えませんでした',
+    data.product(stock).name + ' は、現金が足りず、今月は買えませんでした'
+  ]);
+  const saved = next.life.ledger[0].plan[0];
+  saved.reason = 'unknown';
+  assert.deepEqual(store.validate(next), ['life']);
+  delete saved.reason;
+  assert.deepEqual(store.validate(next), []);
+  assert.equal(app.planFailures(next.life.ledger[0])[0],
+    data.product(deposit).name + ' は、今月は積立で買えませんでした');
+
+  const inDebt = plan(game({ mode: 'life', style: 'high' }), item(stock, 1000));
+  inDebt.life.debt = 100000;
+  const missed = life.step(inDebt, prices, events);
+  assert.equal(missed.cash, 0);
+  assert.equal(missed.life.ledger[0].plan[0].reason, 'debt');
+  assert.deepEqual(store.validate(missed), []);
+  assert.deepEqual(app.planFailures(missed.life.ledger[0]),
+    [data.product(stock).name + ' は、借り入れがあるため、積立はお休みしました']);
+  const totals = life.summary(life.step(missed, prices, events), prices);
+  assert.equal(totals.eventExpenses, 84000);
+  assert.equal(totals.eventIncome, 40000);
+});
+
+test('まとめのふり返りは手で行った取引だけを数える', () => {
+  const auto = Array.from({ length: 12 }, () => ({ auto: true, reflection: '' }));
+  assert.equal(app.reflectionSummary([]).count, '—（手で行った取引はありません）');
+  assert.equal(app.reflectionSummary(auto).count, '—（手で行った取引はありません）');
+  const manual = { reflection: '予想とくらべた' };
+  assert.deepEqual(app.reflectionSummary([...auto, manual]), { written: [manual], count: '1 / 1' });
 });

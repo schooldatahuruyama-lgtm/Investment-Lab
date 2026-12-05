@@ -57,6 +57,8 @@
     }
   }
 
+  function needsStyle(meta, record) { return life.isLife(meta) && !record; }
+
   async function join(cloud, options, expectedRoom) {
     var code = R.normalizeCode(options.code);
     var no = R.parseSeatNo(String(options.no));
@@ -69,18 +71,22 @@
     var meta = await cloud.get(paths.meta(room));
     if (!meta) fail('code');
     if (meta.closed || meta.expiresAt < time(options.now)) fail('closed');
-    function validateStyle() {
-      if (life.isLife(meta)) {
-        var style = options.style;
-        if (!life.style(style === undefined ? config.LIFE.DEFAULT_STYLE : style)) fail('invalid');
-      }
+    var household = life.isLife(meta);
+    var style = household ? options.style : undefined;
+    if (style !== undefined && !life.style(style)) fail('invalid');
+    if (household && style === undefined && options.chooseStyle &&
+        needsStyle(meta, localRecord(options.storage, room, no, meta))) {
+      style = await options.chooseStyle();
+      if (style === null) return null;
+      if (!life.style(style)) fail('invalid');
+      // 選択中に、ルームの状態や席の記録が変わることがある。
+      return join(cloud, Object.assign({}, options, { style: style }), room);
     }
     var remote;
     try {
       var seat = await cloud.get(paths.seat(room, no));
       if (seat && seat !== user.uid) fail('taken');
       if (!seat) {
-        if (!localRecord(options.storage, room, no, meta)) validateStyle();
         await cloud.set(paths.seat(room, no), user.uid);
       }
       remote = await cloud.get(paths.student(room, no));
@@ -95,8 +101,7 @@
     var serverRecord = server.state ? { state: server.state, updatedAt: remote.updatedAt } : null;
     var useLocal = local && R.choose(local, serverRecord) === 'local';
     if (useLocal) meta = R.newerMeta(meta, local.meta);
-    if (seat && !local && !server.state) validateStyle();
-    var state = useLocal ? local.state : server.state || R.newState(meta, life.isLife(meta) ? options : undefined);
+    var state = useLocal ? local.state : server.state || R.newState(meta, household ? { style: style } : undefined);
     var pending = !!(useLocal && (local.pending || server.broken || (!serverRecord && local.syncedAt !== null)));
     var syncedAt = useLocal ? local.syncedAt : serverRecord ? serverRecord.updatedAt : null;
     var saved = writeRecord(options.storage, room, no, { meta: meta, state: state, pending: pending, syncedAt: syncedAt });
@@ -474,7 +479,7 @@
   function releaseSeat(cloud, room, no) { return cloud.remove(paths.seat(room, no)); }
 
   var api = {
-    currentKey: currentKey, localRecord: localRecord, latestState: latestState, recordStatus: recordStatus, join: join, resume: resume, createSync: createSync, leave: leave, keepUntil: keepUntil,
+    currentKey: currentKey, localRecord: localRecord, latestState: latestState, recordStatus: recordStatus, needsStyle: needsStyle, join: join, resume: resume, createSync: createSync, leave: leave, keepUntil: keepUntil,
     createRoom: createRoom, listRooms: listRooms, deleteRoom: deleteRoom, watchRoom: watchRoom,
     advanceTo: advanceTo, forceNews: forceNews, watchMeta: watchMeta, watchSeat: watchSeat,
     loadStudent: loadStudent, loadClass: loadClass, loadEvals: loadEvals, saveEval: saveEval, releaseSeat: releaseSeat

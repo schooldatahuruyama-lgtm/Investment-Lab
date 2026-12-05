@@ -6,6 +6,9 @@
   var D = node ? require('./data.js') : root.InvestLab.data;
   var PF = node ? require('./portfolio.js') : root.InvestLab.portfolio;
 
+  var LIFE = node ? require('./life.js') : root.InvestLab.life;
+  var F = node ? require('./format.js') : root.InvestLab.format;
+  var MK = node ? require('./market.js') : root.InvestLab.market;
   var R = node ? require('./room.js') : root.InvestLab.room;
   var S = node ? require('./session.js') : root.InvestLab.session;
   var joinMessages = {
@@ -189,11 +192,104 @@
     return D.PRODUCTS.filter(function (p) { return !meta || R.allowed(meta, p.id); });
   }
 
+  function setupMode(mode) {
+    var household = LIFE.isLife({ mode: mode });
+    return { household: household, cashLabel: household ? 'はじめの貯金' : 'はじめの資金',
+      cash: household ? 100000 : C.DEFAULT_CASH };
+  }
+
+  function budgetRows(state) {
+    var row = state.life.ledger[state.life.ledger.length - 1];
+    if (!row) return [];
+    var amounts = LIFE.ledgerAmounts(row);
+    var style = LIFE.style(state.life.style);
+    var parts = style.parts;
+    var detail = '家賃 ' + F.cashLabel(parts.rent) + '・食費 ' + F.cashLabel(parts.food) +
+      '・光熱通信 ' + F.cashLabel(parts.utility) + '・その他 ' + F.cashLabel(parts.other);
+    var rows = [['給料', row.gross]];
+    if (row.bonus) rows.push(['ボーナス', row.bonus]);
+    rows.push(['税金（所得税・住民税）', -amounts.tax], ['社会保険料', -amounts.insurance],
+      ['生活費（' + style.label + '）', -row.living, detail]);
+    if (row.event) rows.push(['できごと（' + LIFE.eventDetails(row.event).title + '）', row.event.amount]);
+    if (row.interest) rows.push(['借り入れの利子', -row.interest]);
+    // 利子による残高の増加も含め、現金の増減と合うようにする。
+    if (row.borrowed || row.repaid || row.interest) {
+      rows.push(['借り入れの増減', row.borrowed - row.repaid + row.interest]);
+    }
+    if (amounts.plan) rows.push(['積立で買った分', -amounts.plan]);
+    rows.push(['今月の現金の増減', rows.reduce(function (sum, item) { return sum + item[1]; }, 0)]);
+    return rows;
+  }
+
+  function reflectionSummary(trades) {
+    var manual = trades.filter(function (t) { return !t.auto; });
+    var written = manual.filter(function (t) { return t.reflection.trim(); });
+    return {
+      written: written,
+      count: manual.length ? written.length + ' / ' + manual.length : '—（手で行った取引はありません）'
+    };
+  }
+
+  function eventMessages(state) {
+    var row = state.life.ledger[state.life.ledger.length - 1];
+    var event = row && LIFE.eventDetails(row.event);
+    var jobLoss = LIFE.eventDetails({ id: 'jobloss' });
+    var start = state.life.ledger.slice(-jobLoss.months).find(function (item) {
+      return item.event && item.event.id === jobLoss.id;
+    });
+    var remaining = start ? jobLoss.months - (state.month - start.month) - 1 : null;
+    return {
+      title: event ? '今月のできごと：' + event.title : '',
+      body: event ? event.body + (row.event.amount ? ' ' + (row.event.amount < 0 ? '出費 ' : '収入 ') +
+        F.yen(Math.abs(row.event.amount)) : '') : '',
+      jobLoss: remaining === null ? '' : '給付金で、収入はふだんの 60% です（あと ' + remaining + ' か月）'
+    };
+  }
+
+  function emergency(state) {
+    var months = LIFE.emergencyMonths(state);
+    return { months: months, width: Math.min(months / 6 * 100, 100),
+      label: '生活費の ' + months + ' か月分。目安は 3 か月分' };
+  }
+
+  function planChange(state, productId, qty) {
+    var plan = state.life.plan.slice();
+    var index = plan.findIndex(function (item) { return item.productId === productId; });
+    if (qty === 0 && index >= 0) plan.splice(index, 1);
+    if (qty > 0) plan[index < 0 ? plan.length : index] = { productId: productId, qty: qty };
+    if (plan.length > C.LIFE.PLAN_MAX) return { message: '積立できる商品は ' + C.LIFE.PLAN_MAX + ' つまでです。' };
+    var result = LIFE.setPlan(state, plan);
+    return result.ok ? result : { message: '積立の数を保存できませんでした。' };
+  }
+
+  function planSaveDisabled(qty, blocked) { return qty === 0 || blocked; }
+
+  function saleTaxText(state, market, order, preview) {
+    if (!LIFE.isLife(state) || !preview || !preview.ok) return '';
+    var gain = LIFE.saleGain(state, market, order);
+    if (gain <= 0) return '';
+    var trades = preview.state.trades;
+    return 'もうけ ' + F.yen(gain) + 'にかかる税金（約 ' + C.LIFE.GAIN_TAX_PCT + '%）: ' + F.yen(trades[trades.length - 1].tax);
+  }
+
+  function autoReason(trade) { return trade.auto ? D.AUTO_REASON.label : ''; }
+
+  function lifeAdvanceMessages(before, after) {
+    if (!LIFE.isLife(after)) return [];
+    return after.life.ledger.slice(before.month).flatMap(function (row) {
+      var event = LIFE.eventDetails(row.event);
+      return [event ? '今月のできごと：' + event.title : '',
+        row.borrowed ? '現金が足りず、' + F.yen(row.borrowed) + 'を借りました。' : ''].filter(Boolean);
+    });
+  }
+
   var api = { _test: { tradeMarks: tradeMarks, checkOrder: checkOrder, newsMonths: newsMonths, warnings: warnings,
     canStart: canStart, shouldSave: shouldSave, resetOutcome: resetOutcome, fontUrls: fontUrls, joinInput: joinInput, joinMessage: joinMessage,
     storageAction: storageAction, storageRecordAction: storageRecordAction, syncNotice: syncNotice, advanceControl: advanceControl,
     metaUpdate: metaUpdate, marketBehind: marketBehind, metaRetry: metaRetry, leaveMessage: leaveMessage, marketProducts: marketProducts,
-    seatLossStatus: seatLossStatus } };
+    setupMode: setupMode, budgetRows: budgetRows, planFailures: LIFE.planFailures, reflectionSummary: reflectionSummary, eventMessages: eventMessages,
+    emergency: emergency, planChange: planChange, planSaveDisabled: planSaveDisabled, saleTaxText: saleTaxText,
+    autoReason: autoReason, seatLossStatus: seatLossStatus } };
   if (node) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { app: api });
   if (typeof document === 'undefined') return;
@@ -231,7 +327,7 @@
     }, { once: true });
   }
 
-  var L = root.InvestLab, MK = L.market, CH = L.chart, F = L.format;
+  var L = root.InvestLab, CH = L.chart;
   var yen = F.yen, price = F.price, signYen = F.signYen, monthLabel = F.monthLabel;
   var storage;
   try { storage = root.localStorage; } catch (e) { storage = null; }
@@ -342,7 +438,7 @@
       if (closedDialog) ui.dialog.close();
       if (update.count) {
         var next = game;
-        for (var i = 0; i < update.count; i++) next = PF.advance(next, market);
+        for (var i = 0; i < update.count; i++) next = R.advance(next, market, nextMeta);
         save(next);
       }
       if (update.news) newNewsMonth = game.month;
@@ -354,7 +450,7 @@
           previous.pace !== nextMeta.pace || previous.name !== nextMeta.name ||
           JSON.stringify(previous.products) !== JSON.stringify(nextMeta.products)) show(closedDialog);
       else updateNotices();
-      if (advanced || update.closeDialog) announceTeacherAdvance(closedDialog);
+      if (advanced || update.closeDialog) announceTeacherAdvance(closedDialog, before);
     }
 
     function fail(error) {
@@ -381,10 +477,10 @@
     }
   }
 
-  function announceTeacherAdvance(closedDialog) {
+  function announceTeacherAdvance(closedDialog, before) {
     var message = '先生が月を進めました。' + game.month + 'か月目です。';
     if (closedDialog) message += '月が進んだので、売買の画面を閉じました。';
-    toast(message);
+    toast([message].concat(lifeAdvanceMessages(before, game)).join(' '));
   }
 
   async function seatLossStatus(cloud, path) {
@@ -592,7 +688,7 @@
   function assetChart(el) {
     CH.renderLine(el, {
       label: '資産の推移', points: assetPoints(), format: yen, minStep: 1,
-      baseline: { value: game.startCash, label: 'はじめの資金' }
+      baseline: { value: game.startCash, label: setupMode(game.mode).cashLabel }
     });
   }
   function assetParts() {
@@ -629,17 +725,174 @@
   // ---- 画面 ----
   var val;
 
+  function ledgerRow(label, amount, detail, total, signed) {
+    return h('div', { class: 'ledger-row' + (total ? ' total' : '') }, [
+      h('span', {}, [label, detail ? h('br') : null, detail ? h('span', { class: 'ledger-sub', text: detail }) : null]),
+      h('span', { class: 'num' + (amount < 0 && !total ? ' minus' : ''), text: amount < 0 || signed ? signYen(amount) : yen(amount) })
+    ]);
+  }
+
+  function eventBanner(state) {
+    var messages = eventMessages(state);
+    if (!messages.title && !messages.jobLoss) return null;
+    return h('div', { class: 'event' }, [
+      messages.title ? h('div', { class: 'event-title', text: messages.title }) : null,
+      messages.body ? h('div', { text: messages.body }) : null,
+      messages.jobLoss ? h('div', { text: messages.jobLoss }) : null
+    ]);
+  }
+
+  function householdCards() {
+    var rows = budgetRows(game);
+    var reserve = emergency(game);
+    var plan = game.life.plan;
+    var rowsView = rows.map(function (row, index) {
+      var total = index === rows.length - 1;
+      return ledgerRow(row[0], row[1], row[2], total, total);
+    });
+    var skipped = LIFE.planFailures(game.life.ledger[game.month - 1]);
+    return [
+      h('div', { class: 'grid-2' }, [
+        card('今月の家計', game.month ? monthLabel(game.month) : null, rows.length ? [
+          h('div', { class: 'ledger' }, rowsView),
+          skipped.length ? h('div', {}, skipped.map(function (message) { return h('p', { class: 'hint', text: message }); })) : null
+        ] : [h('p', { class: 'hint', text: '月を進めると、給料が入り、生活費が出ていきます。' })]),
+        h('section', { class: 'card', style: 'display:grid;gap:12px;align-content:start' }, [
+          h('h2', {}, ['生活防衛資金', h('small', { text: 'もしものときのお金' })]),
+          h('div', { class: 'stat-value num', text: '現金 ' + yen(game.cash) + ' ＝ 生活費の ' + reserve.months + ' か月分' }),
+          h('div', { class: 'gauge', role: 'img', 'aria-label': reserve.label }, [h('span', { style: 'width:' + reserve.width + '%' })]),
+          h('div', { class: 'gauge-mark' }, ['0', '目安 3 か月分', '6 か月分'].map(function (label) { return h('span', { text: label }); })),
+          h('p', { class: 'hint', text: '病気や失業にそなえて、すぐ使えるお金を生活費の 3 か月分ほど持っておくと安心、と言われます。' }),
+          h('h2', { style: 'margin-top:8px' }, ['積立', h('small', { text: '毎月、決まった数を買う' })]),
+          plan.length ? h('div', { class: 'ledger' }, plan.map(function (item) {
+            var p = D.product(item.productId);
+            return h('div', { class: 'ledger-row' }, [h('span', { text: p.name }),
+              h('span', { class: 'num', text: '毎月 ' + item.qty + ' ' + p.unit })]);
+          })) : null,
+          h('p', { class: 'hint', text: plan.length ? '変えるときは、マーケットで商品をえらびます。' :
+            'まだ積立をしていません。マーケットで商品をえらぶと、毎月買う数を決められます。' })
+        ])
+      ]),
+      val.debt ? h('div', { class: 'debt', role: 'status' }, [
+        h('strong', { text: '借り入れがあります：' + yen(val.debt) }), '（年 ' + C.LIFE.DEBT_RATE * 100 + '% の利子が付きます）',
+        h('br'), '現金が足りない月は、足りない分を借りたことになります。現金が入ると、先に返します。借り入れがある間、積立はお休みします。'
+      ]) : null
+    ];
+  }
+
+  function ledgerHistory(state) {
+    var headings = ['月', '手取り', '生活費', 'できごと', '積立', '現金', '借り入れ'];
+    return card('家計の記録', '月ごと', [h('div', { class: 'scroll-x', tabindex: '0', role: 'region', 'aria-label': '家計の記録' }, [
+      h('table', { class: 'tbl' }, [
+        h('thead', {}, [h('tr', {}, headings.map(function (label) { return h('th', { scope: 'col', text: label }); }))]),
+        h('tbody', {}, LIFE.ledgerHistory(state).map(function (row) {
+          return h('tr', {}, [
+            h('td', { text: monthLabel(row.month) }),
+            h('td', { class: 'num' }, [yen(row.net), row.bonus ? h('br') : null,
+              row.bonus ? h('span', { class: 'ledger-sub', text: 'ボーナスをふくむ' }) : null]),
+            h('td', { class: 'num', text: yen(row.living) }),
+            h('td', { text: row.event ? row.event.title + (row.eventAmount ? ' ' + signYen(row.eventAmount) : '') : '—' }),
+            h('td', { class: 'num', text: yen(row.plan) }),
+            h('td', { class: 'num', text: row.cash === undefined ? '—' : yen(row.cash) }),
+            h('td', { class: 'num', text: row.debt === undefined ? '—' : yen(row.debt) })
+          ]);
+        }))
+      ])
+    ])]);
+  }
+
+  function householdSummary() {
+    var result = LIFE.summary(game, market);
+    var insurance = game.life.ledger.reduce(function (sum, row) { return sum + LIFE.ledgerAmounts(row).insurance; }, 0);
+    var rows = [
+      ['手取りの合計', result.income],
+      ['払った税金・社会保険料', result.taxPaid + result.saleTax + insurance],
+      ['生活費の合計', result.living],
+      ['できごとの出費', result.eventExpenses]
+    ];
+    if (result.eventIncome) rows.push(['できごとの収入', result.eventIncome]);
+    rows.push(
+      ['積立で買った合計', result.planSpent],
+      ['積立で買った分の、今の価値', result.planValue]
+    );
+    if (result.debt) rows.push(['借り入れ', result.debt]);
+    return card('お金の流れのまとめ', result.months + ' か月', [
+      h('div', { class: 'ledger' }, rows.map(function (row) { return ledgerRow(row[0], row[1]); })
+        .concat([ledgerRow('純資産（資産 − 借り入れ）', result.netWorth, null, true)])),
+      h('p', { class: 'hint', text: '増えたか減ったかよりも、「生活のお金を確保できたか」「どう分けて、どう続けたか」をふり返りましょう。' })
+    ]);
+  }
+
+  function planEditor(product, currentPrice) {
+    var existing = game.life.plan.find(function (item) { return item.productId === product.id; });
+    var qty = existing ? existing.qty : 0;
+    var output = h('output');
+    var estimate = h('span', { class: 'hint' });
+    var error = h('p', { class: 'error', role: 'alert', hidden: true });
+    var minus = classroomAction('', '−', function () { qty--; update(); });
+    var plus = classroomAction('', '＋', function () { qty++; update(); });
+    minus.setAttribute('aria-label', '1 つへらす');
+    plus.setAttribute('aria-label', '1 つふやす');
+    var apply = classroomAction('btn btn-primary', 'この数で積立する', function () { change(qty); });
+    var remove = classroomAction('btn', '積立をやめる', function () { change(0); });
+
+    function update() {
+      var blocked = !!(lostSeat() || game.finished || marketWaiting());
+      output.textContent = '毎月 ' + qty + ' ' + product.unit;
+      estimate.textContent = '今の価格で 月 およそ ' + yen(currentPrice * qty);
+      minus.disabled = blocked || qty === 0;
+      plus.disabled = blocked || qty >= C.LIFE.PLAN_QTY_MAX;
+      apply.disabled = planSaveDisabled(qty, blocked);
+      remove.disabled = blocked || !existing;
+      error.hidden = true;
+    }
+
+    function change(nextQty) {
+      withLatestState(function (changed) {
+        if (lostSeat() || game.finished || marketWaiting() || !canBuy(product.id)) {
+          show(false);
+          return;
+        }
+        var result = planChange(game, product.id, nextQty);
+        if (result.ok) {
+          save(result.state);
+          show(false);
+        } else {
+          if (changed) show(false);
+          var alert = appRoot.querySelector('[data-plan-error]');
+          if (alert) {
+            alert.hidden = false;
+            alert.textContent = result.message;
+          }
+        }
+      });
+    }
+
+    error.setAttribute('data-plan-error', '');
+    update();
+    return h('section', { class: 'card', style: 'display:grid;gap:12px;max-width:640px' }, [
+      h('h2', {}, ['積立', h('small', { text: '毎月、決まった数を買う' })]),
+      h('div', { class: 'stepper' }, [minus, output, plus, estimate]),
+      h('div', { class: 'btn-row' }, [apply, remove]),
+      error,
+      h('p', { class: 'hint', text: '月が進むたびに、その月の価格で買います。現金が足りない月は買いません。価格が高い月も安い月も同じ数を買います。' })
+    ]);
+  }
+
   function home() {
     var parts = assetParts();
     var control = advanceControl(game, classroom && classroom.meta);
     var news = MK.newsAt(market, game.month);
+    var household = LIFE.isLife(game);
     return [h('h1', { class: 'sr-only', text: 'ホーム' }),
+      household ? eventBanner(game) : null,
       h('section', { class: 'card hero' }, [
         h('div', {}, [
-          h('div', { class: 'hero-label', text: '総資産' }),
-          h('div', { class: 'hero-value num' }, [val.total.toLocaleString('ja-JP'), h('small', { text: '円' })]),
+          h('div', { class: 'hero-label', text: household ? '純資産' : '総資産' }),
+          h('div', { class: 'hero-value num' }, [(household ? val.netWorth : val.total).toLocaleString('ja-JP'), h('small', { text: '円' })]),
           h('div', { class: 'stats' }, [
-            h('div', {}, [h('div', { class: 'stat-label', text: 'はじめからの増減' }), h('div', { class: 'stat-value num' }, [signYen(val.pnl) + '　', chg(val.returnPct)])]),
+            household ? null : h('div', {}, [h('div', { class: 'stat-label', text: 'はじめからの増減' }), h('div', { class: 'stat-value num' }, [signYen(val.pnl) + '　', chg(val.returnPct)])]),
+            household && val.debt ? h('div', {}, [h('div', { class: 'stat-label', text: '借り入れ' }), h('div', { class: 'stat-value num', text: yen(val.debt) })]) : null,
             h('div', {}, [h('div', { class: 'stat-label', text: '現金' }), h('div', { class: 'stat-value num', text: yen(val.cash) })])
           ])
         ]),
@@ -652,11 +905,12 @@
                 ? '先生が月を進めるのを待っています' : '先生が決めた月まで進みました。先生を待っています' })
         ])
       ]),
+      household ? householdCards() : [],
       warnings(val).map(function (message) { return h('p', { class: 'notice', text: message }); }),
       card('今月のニュース', monthLabel(game.month), currentNewsNotice().concat(news.length ? news.map(newsItem) : [h('p', { class: 'empty', text: '今月は大きなニュースはありません。' })])),
       card('資産の推移', null, [
         chartBox(assetChart),
-        dataTable('総資産', assetPoints(), yen)
+        dataTable(household ? '純資産' : '総資産', assetPoints(), yen)
       ]),
       card('資産の分け方', null, [
         chartBox(function (el) { CH.renderStack(el, parts); })
@@ -691,11 +945,14 @@
         return;
       }
       if (marketWaiting() || (classroom && !R.canAdvance(game, classroom.meta))) return;
-      save(PF.advance(game, market));
+      var before = game;
+      var next = classroom ? R.advance(game, market, classroom.meta) : PF.advance(game, market);
+      if (next === before) return;
+      save(next);
       resetNews();
       show(false);
       focusAdvanceControl();
-      toast(game.month + 'か月目になりました');
+      toast([game.month + 'か月目になりました'].concat(lifeAdvanceMessages(before, game)).join(' '));
     });
   }
 
@@ -762,6 +1019,7 @@
         ]),
         hold ? h('p', { style: 'margin-top:12px;border-top:1px solid var(--line);padding-top:12px' }, ['持っている数 ' + hold.qty + p.unit + '　平均の買値 ' + price(p, hold.avgCost) + '　増減 ' + signYen(hold.pnl) + ' ', chg(hold.pnlPct)]) : null
       ]),
+      LIFE.isLife(game) && canBuy(p.id) ? planEditor(p, now) : null,
       card('価格の推移', '「買」「売」は自分の取引', [
         chartBox(function (el) {
           CH.renderLine(el, { label: p.name + 'の価格', color: t.color, startIndex: C.HISTORY, marks: tradeMarks(game, p.id),
@@ -816,13 +1074,15 @@
 
   function journal() {
     var out = [h('h1', { class: 'page-title', text: '記録' }), h('p', { class: 'lead', text: '自分の判断と、そのあとの結果を見くらべよう。うまくいった・いかなかった、の両方から学べます。' })];
+    if (LIFE.isLife(game)) out.push(ledgerHistory(game));
     if (!game.trades.length) out.push(h('p', { class: 'empty', text: 'まだ取引がありません。売買をすると、理由と結果がここに残ります。' }));
     game.trades.slice().reverse().forEach(function (t) {
       var p = D.product(t.productId);
       var o = PF.tradeOutcome(game, market, t);
       var reflectionId = 'reflection-' + t.no;
-      var reflection = h('textarea', { id: reflectionId, maxlength: C.NOTE_MAX, placeholder: 'ここに書く' });
-      reflection.value = t.reflection;
+      var reasonText = autoReason(t);
+      var reflection = reasonText ? null : h('textarea', { id: reflectionId, maxlength: C.NOTE_MAX, placeholder: 'ここに書く' });
+      if (reflection) reflection.value = t.reflection;
       var amount = t.price * t.qty;
       out.push(h('section', { class: 'card trade' }, [
         h('div', { class: 'trade-head' }, [
@@ -830,7 +1090,7 @@
           h('span', { class: 'trade-what', text: p.name }),
           h('span', { class: 'row-sub num', text: monthLabel(t.month) + '　' + t.qty.toLocaleString('ja-JP') + p.unit + ' × ' + price(p, t.price) + ' = ' + yen(amount) })
         ]),
-        h('div', {}, [h('div', { class: 'stat-label', text: 'そのときの理由' }), h('div', { class: 'chips', style: 'margin:4px 0' }, t.reasons.map(function (id) {
+        reasonText ? h('p', { class: 'row-sub', text: reasonText }) : h('div', {}, [h('div', { class: 'stat-label', text: 'そのときの理由' }), h('div', { class: 'chips', style: 'margin:4px 0' }, t.reasons.map(function (id) {
           var reason = D.REASONS.find(function (r) { return r.id === id; });
           return reason ? h('span', { class: 'chip', text: reason.label }) : null;
         })), t.note ? h('p', { class: 'quote', text: t.note }) : null]),
@@ -841,7 +1101,7 @@
           h('div', { class: 'stat-label', text: 'そのあとの値動き（' + o.monthsPassed + 'か月）' }),
           h('div', {}, [price(p, o.thenPrice) + ' → ' + price(p, o.nowPrice) + '　', chg(o.changePct)])
         ]),
-        h('div', {}, [
+        reasonText ? null : h('div', {}, [
           h('label', { class: 'field-label', for: reflectionId, text: 'ふり返り（予想とくらべてどうだった？ 次はどうする？）' }),
           reflection,
           h('div', { class: 'btn-row', style: 'justify-content:flex-end;margin-top:6px' }, [classroomAction('btn', '保存する', async function () {
@@ -860,11 +1120,13 @@
     return out;
   }
 
+  function lessons() { return LIFE.isLife(game) ? D.TUTORIAL.concat(D.LIFE_LESSONS) : D.TUTORIAL; }
+
   function learn() {
     return [
       h('h1', { class: 'page-title', text: 'まなぶ' }),
       h('p', { class: 'lead', text: 'はじめての人は 1 から順に読もう。いつでも読み直せます。' }),
-      h('div', { class: 'lesson-list' }, D.TUTORIAL.map(function (l, i) {
+      h('div', { class: 'lesson-list' }, lessons().map(function (l, i) {
         return h('button', { class: 'lesson-card', click: function () { navigate('learn', { lesson: i }); } }, [h('span', { class: 'lesson-no', text: String(i + 1) }), h('span', {}, [h('span', { class: 'row-name', text: l.title }), h('br'), h('span', { class: 'row-sub', text: l.lead })])]);
       })),
       card('ことばの説明', null, [h('dl', { class: 'glossary' }, [].concat.apply([], D.GLOSSARY.map(function (g) { return [h('dt', { text: g.term }), h('dd', { text: g.desc })]; })))]),
@@ -877,16 +1139,17 @@
 
   function lesson() {
     var i = ui.lesson;
-    var l = D.TUTORIAL[i];
-    var last = i === D.TUTORIAL.length - 1;
+    var list = lessons();
+    var l = list[i];
+    var last = i === list.length - 1;
     return [
       game.tutorialDone ? null : h('div', {}, [button('btn', 'とばしてホームへ', function () { finishTutorial('home'); })]),
       h('div', {}, [button('btn btn-ghost', '‹ まなぶ にもどる', function () { navigate('learn'); })]),
       h('section', { class: 'card' }, [
-        h('div', { class: 'row-sub', text: 'ステップ ' + (i + 1) + ' / ' + D.TUTORIAL.length }),
+        h('div', { class: 'row-sub', text: 'ステップ ' + (i + 1) + ' / ' + list.length }),
         h('h1', { class: 'page-title', text: l.title }),
         h('p', { class: 'lead', style: 'margin-bottom:12px', text: l.lead }),
-        h('div', { class: 'lesson-body' }, l.body.map(function (b) { return h('p', { text: b }); }).concat([h('p', { class: 'point', text: l.point })])),
+        h('div', { class: 'lesson-body' }, l.body.map(function (b) { return h('p', { text: b }); }).concat(l.point ? [h('p', { class: 'point', text: l.point })] : [])),
         h('div', { class: 'btn-row', style: 'justify-content:space-between;margin-top:16px' }, [button('btn', '‹ 前へ', function () { navigate('learn', { lesson: i - 1 }); }, i === 0),
           button('btn btn-primary', last ? 'マーケットを見る' : '次へ ›', function () {
             if (last) finishTutorial('market');
@@ -897,10 +1160,12 @@
   }
 
   function summary() {
+    var household = LIFE.isLife(game);
     var counts = PF.reasonCounts(game);
     var max = Math.max.apply(null, counts.map(function (c) { return c.count; }).concat([1]));
     var parts = assetParts();
-    var written = game.trades.filter(function (t) { return t.reflection.trim(); });
+    var reflections = reflectionSummary(game.trades);
+    var written = reflections.written;
     return [
       h('h1', { class: 'page-title', text: 'まとめ' }),
       h('p', { class: 'lead', text: game.months + ' か月のシミュレーションが終わりました。大切なのは金額の大きさではなく、どう考えて、何を学んだかです。' }),
@@ -909,18 +1174,19 @@
         h('div', { class: 'stats' }, [
           h('div', {}, [h('div', { class: 'stat-label', text: '取引の回数' }), h('div', { class: 'stat-value num', text: game.trades.length + ' 回' })]),
           h('div', {}, [h('div', { class: 'stat-label', text: '持っている商品の種類' }), h('div', { class: 'stat-value num', text: val.byType.length + ' 種類' })]),
-          h('div', {}, [h('div', { class: 'stat-label', text: 'ふり返りを書いた数' }), h('div', { class: 'stat-value num', text: written.length + ' / ' + game.trades.length })])
+          h('div', {}, [h('div', { class: 'stat-label', text: 'ふり返りを書いた数' }), h('div', { class: 'stat-value num', text: reflections.count })])
         ])
       ]),
+      household ? householdSummary() : null,
       card('えらんだ理由', '取引のときにえらんだ回数', [
         h('div', { class: 'bar-list' }, counts.map(function (c) {
           return h('div', { class: 'bar-item' }, [h('span', { text: c.label }), h('span', { class: 'bar-track' }, [h('span', { style: 'width:' + (c.count / max * 100) + '%' })]), h('span', { class: 'num', text: c.count + ' 回' })]);
         }))
       ]),
       card('資産の分け方（最後の月）', null, [chartBox(function (el) { CH.renderStack(el, parts); })]),
-      card('資産の推移', '参考：最後の総資産 ' + yen(val.total), [
+      card('資産の推移', (household ? '参考：最後の純資産 ' + yen(val.netWorth) : '参考：最後の総資産 ' + yen(val.total)), [
         chartBox(assetChart),
-        dataTable('総資産', assetPoints(), yen)
+        dataTable(household ? '純資産' : '総資産', assetPoints(), yen)
       ]),
       card('考えてみよう', null, [h('ul', { class: 'questions' }, [
         'いちばん「予想どおり」だった判断と、「予想とちがった」判断はどれですか。それはなぜですか。',
@@ -950,6 +1216,18 @@
       return h('label', { class: 'field' }, [h('span', { class: 'field-label', text: label }), input,
         hint ? h('span', { class: 'hint', text: hint }) : null]);
     }
+    function styleChoices(name, title) {
+      var pay = LIFE.income({ mode: 'saving' }, 1, []);
+      return h('div', {}, [
+        h('span', { class: 'field-label', text: title }),
+        h('div', { class: 'choices' }, C.LIFE.STYLES.map(function (style) {
+          return choice(name, style.id, style.label, '月 ' + F.cashLabel(style.living), style.id === C.LIFE.DEFAULT_STYLE);
+        })),
+        h('p', { class: 'hint', text: '給料は月 ' + F.cashLabel(pay.gross) + 'からはじまります。税金などを引いた手取りは、およそ ' +
+          F.cashLabel(Math.round(pay.net / 1000) * 1000) + 'です（学習用の、おおよその数字です）。' })
+      ]);
+    }
+
     var locked = !cloud || resumeFailed;
     var code = h('input', { class: 'input input-code', autocapitalize: 'characters', autocomplete: 'off', disabled: locked });
     var no = h('input', { class: 'input input-no num', inputmode: 'numeric', autocomplete: 'off', disabled: locked });
@@ -967,6 +1245,25 @@
       errorBox,
       resumeFailed ? button('btn', '授業から出る', leaveRoom) : submit
     ]);
+    function chooseStyle() {
+      return new Promise(function (resolve) {
+        var styles = styleChoices('room-style', 'くらし方（毎月の生活費）');
+        function finish(style) {
+          styleCard.remove();
+          joinForm.style.display = 'grid';
+          resolve(style);
+        }
+        var startRoom = button('btn btn-primary btn-big', 'このくらし方ではじめる', function () {
+          finish(styles.querySelector('input:checked').value);
+        });
+        var back = button('btn', 'もどる', function () { finish(null); });
+        var styleCard = card('くらし方をえらぶ', null, [styles, startRoom, back]);
+        styleCard.style.cssText = 'display:grid;gap:16px';
+        joinForm.style.display = 'none';
+        joinForm.after(styleCard);
+        styles.querySelector('input:checked').focus();
+      });
+    }
     joinForm.addEventListener('submit', async function (event) {
       event.preventDefault();
       if (submit.disabled) return;
@@ -981,12 +1278,17 @@
       var start = joinForm.parentElement.querySelector('[data-solo-start]');
       if (start) start.disabled = true;
       try {
-        enterRoom(await L.session.join(cloud, { code: input.code, no: input.no, storage: storage }));
+        var result = await L.session.join(cloud, { code: input.code, no: input.no, storage: storage, chooseStyle: chooseStyle });
+        if (result) {
+          enterRoom(result);
+          return;
+        }
       } catch (error) {
         showError(joinMessage(error.code));
-        code.disabled = no.disabled = submit.disabled = soloButton.disabled = false;
-        if (start) start.disabled = !canStart(broken, clearFailed);
       }
+      code.disabled = no.disabled = submit.disabled = soloButton.disabled = false;
+      if (start) start.disabled = !canStart(broken, clearFailed);
+      if (result === null) no.focus();
     });
 
     var soloButton = button('btn', soloState ? '続きから' : '期間と資金をえらぶ', function () {
@@ -997,20 +1299,43 @@
       }
       soloButton.hidden = true;
       soloChoices.hidden = false;
-      soloChoices.querySelector('input[name="period"]:checked').focus();
+      soloChoices.querySelector('input[name="mode"]:checked').focus();
     }, resumeFailed);
     var startButton = button('btn btn-primary btn-big', 'はじめる', function () {
       var months = Number(document.querySelector('input[name="period"]:checked').value);
       var cash = Number(document.querySelector('input[name="cash"]:checked').value);
-      var next = PF.newGame({ seed: L.rng.randomSeed(), months: months, cash: cash });
+      var mode = soloChoices.querySelector('input[name="mode"]:checked').value;
+      var style = soloStyles.querySelector('input:checked').value;
+      var next = PF.newGame({ seed: L.rng.randomSeed(), months: months, cash: cash, mode: mode, style: style });
       setGame(next);
       save(next);
       navigate('learn', { lesson: 0 });
     }, !canStart(broken, clearFailed));
     startButton.setAttribute('data-solo-start', '');
+    var cashHeading = h('span', { class: 'field-label', text: 'はじめの資金' });
+    var soloStyles = styleChoices('solo-style', 'くらし方（毎月の生活費）');
+    soloStyles.hidden = true;
+    var modeChoices = h('div', {}, [
+      h('span', { class: 'field-label', text: 'なにを体験する？' }),
+      h('div', { class: 'choices' }, [
+        choice('mode', 'invest', '投資を体験する', 'はじめの資金で売買', true),
+        choice('mode', 'saving', '資産形成', '給料から貯金と積立', false),
+        choice('mode', 'life', '人生設計', '病気や失業などのできごとも', false)
+      ])
+    ]);
+    modeChoices.addEventListener('change', function () {
+      var settings = setupMode(modeChoices.querySelector('input:checked').value);
+      var wasHousehold = !soloStyles.hidden;
+      soloStyles.hidden = !settings.household;
+      cashHeading.textContent = settings.cashLabel;
+      if (wasHousehold !== settings.household) {
+        soloChoices.querySelector('input[name="cash"][value="' + settings.cash + '"]').checked = true;
+      }
+    });
     var soloChoices = h('div', { class: 'field', hidden: true }, [
+      modeChoices, soloStyles,
       h('div', {}, [h('span', { class: 'field-label', text: '期間（1 回進めると 1 か月たちます）' }), h('div', { class: 'choices' }, C.PERIODS.map(function (months) { return choice('period', months, F.periodLabel(months), months + ' 回', months === C.DEFAULT_PERIOD); }))]),
-      h('div', {}, [h('span', { class: 'field-label', text: 'はじめの資金' }), h('div', { class: 'choices' }, C.CASHES.map(function (cash) { return choice('cash', cash, F.cashLabel(cash), null, cash === C.DEFAULT_CASH); }))]),
+      h('div', {}, [cashHeading, h('div', { class: 'choices' }, C.CASHES.map(function (cash) { return choice('cash', cash, F.cashLabel(cash), null, cash === C.DEFAULT_CASH); }))]),
       startButton
     ]);
     return [h('div', { class: 'setup', style: 'display:grid;gap:16px' }, [
@@ -1049,6 +1374,7 @@
     var qtyInput = h('input', { id: 'trade-qty', class: 'qty-input', inputmode: 'numeric', value: '1' });
     var note = h('textarea', { id: 'trade-note', maxlength: C.NOTE_MAX, placeholder: '例：円高のニュースを読んで、原料を安く買えると思ったから。' });
     var checks = D.REASONS.map(function (r) { return h('input', { type: 'checkbox', value: r.id }); });
+    var tax = !buying && LIFE.isLife(game) ? h('p', { class: 'hint', hidden: true }) : null;
     var amount = h('span');
     var cash = h('span');
     var counter = h('div', { class: 'counter' });
@@ -1067,6 +1393,7 @@
         buying ? null : calcRow('持っている数', h('span', { text: hold.qty.toLocaleString('ja-JP') + p.unit })),
         buying ? null : calcRow('平均の買値', h('span', { text: price(p, hold.cost / hold.qty) })),
         calcRow(verb + '金額', amount, 'total'),
+        tax,
         calcRow(buying ? '買ったあとの現金' : '売ったあとの現金', cash)
       ]),
       h('div', {}, [
@@ -1110,6 +1437,10 @@
       if (qty !== null) {
         // 理由を入力する前も、売買と同じ関数で現金の変化を確認する。
         preview = runOrder(side, game, market, { productId: p.id, qty: qty, reasons: [D.REASONS[0].id] });
+      }
+      if (tax) {
+        tax.textContent = saleTaxText(game, market, { productId: p.id, qty: qty }, preview);
+        tax.hidden = !tax.textContent;
       }
       var validAmount = preview && preview.ok;
       amount.textContent = qty === null ? '―' : yen(MK.priceAt(market, p.id, game.month) * qty);
@@ -1312,6 +1643,7 @@
         return;
       }
       var closedDialog = !!ui.dialog;
+      var before = game;
       var teacherAdvanced = classroom.meta.pace !== 'student' && record.state.month > game.month;
       if (ui.dialog) ui.dialog.close();
       game = record.state;
@@ -1321,7 +1653,7 @@
       if (teacherAdvanced) {
         if (game.finished) navigate('home');
         else show(closedDialog);
-        announceTeacherAdvance(closedDialog);
+        announceTeacherAdvance(closedDialog, before);
       } else {
         show(false);
         toast('ほかのタブで記録が変わりました。新しい記録を表示します。');

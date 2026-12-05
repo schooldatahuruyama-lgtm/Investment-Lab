@@ -82,9 +82,11 @@
       var price = marketLib.priceAt(market, id, month);
       var cost = price * order.qty;
       var holding = next.holdings[id] || { qty: 0, cost: 0 };
-      var bought = budget.debt === 0 && (!allowed || allowed.includes(id)) &&
-        cost <= next.cash && holding.qty + order.qty <= config.MAX_QTY &&
-        holding.cost + cost <= config.MAX_MONEY;
+      var reason;
+      if (budget.debt > 0) reason = 'debt';
+      else if (cost > next.cash) reason = 'cash';
+      else if (holding.qty + order.qty > config.MAX_QTY || holding.cost + cost > config.MAX_MONEY) reason = 'limit';
+      var bought = !reason && (!allowed || allowed.includes(id));
       if (bought) {
         next.cash -= cost;
         holding.qty += order.qty;
@@ -95,12 +97,14 @@
           reasons: [data.AUTO_REASON.id], note: '', reflection: '', auto: true
         });
       }
-      return { productId: id, qty: order.qty, price: price, bought: bought };
+      var record = { productId: id, qty: order.qty, price: price, bought: bought };
+      if (reason) record.reason = reason;
+      return record;
     });
     budget.ledger.push({
       month: month, gross: pay.gross, tax: pay.tax, insurance: pay.insurance, bonus: pay.bonus,
       living: living, event: event && { id: event.id, amount: event.amount },
-      interest: interest, repaid: repaid, borrowed: borrowed, plan: plan
+      interest: interest, repaid: repaid, borrowed: borrowed, plan: plan, cash: next.cash, debt: budget.debt
     });
     var worth = netWorth(next, market);
     if (worth + budget.debt > config.MAX_MONEY) return state;
@@ -135,18 +139,61 @@
     return Math.round(state.cash / style(state.life.style).living * 10) / 10;
   }
 
+  function ledgerAmounts(row) {
+    var bonus = deductions(row.bonus);
+    var tax = row.tax + bonus.tax;
+    var insurance = row.insurance + bonus.insurance;
+    var plan = row.plan.reduce(function (sum, item) { return sum + (item.bought ? item.qty * item.price : 0); }, 0);
+    return { tax: tax, insurance: insurance, plan: plan, net: row.gross + row.bonus - tax - insurance };
+  }
+
+  function eventDetails(event) {
+    return event && C.EVENTS.find(function (item) { return item.id === event.id; });
+  }
+
+  function planFailures(row) {
+    var messages = {
+      cash: '現金が足りず、今月は買えませんでした',
+      debt: '借り入れがあるため、積立はお休みしました',
+      limit: '持てる上限に達しているため、今月は買えませんでした'
+    };
+    return row ? row.plan.filter(function (item) { return !item.bought; }).map(function (item) {
+      var message = Object.hasOwn(messages, item.reason) ? messages[item.reason] : '今月は積立で買えませんでした';
+      return data.product(item.productId).name + ' は、' + message;
+    }) : [];
+  }
+
+  function ledgerHistory(state) {
+    return state.life.ledger.slice().reverse().map(function (row) {
+      var amounts = ledgerAmounts(row);
+      return { month: row.month, net: amounts.net, bonus: row.bonus, living: row.living,
+        event: eventDetails(row.event), eventAmount: row.event ? row.event.amount : 0,
+        plan: amounts.plan, planFailures: planFailures(row), cash: row.cash, debt: row.debt };
+    });
+  }
+
+  function saleGain(state, market, order) {
+    var holding = state.holdings[order.productId];
+    var price = marketLib.priceAt(market, order.productId, state.month);
+    var heldQty = BigInt(holding.qty);
+    var gain = (BigInt(price || 0) * heldQty - BigInt(holding.cost)) * BigInt(order.qty);
+    return Number(gain) / holding.qty;
+  }
+
   function summary(state, market) {
     var budget = state.life;
     var result = {
-      months: state.month, income: 0, living: 0, events: 0, taxPaid: budget.taxPaid,
+      months: state.month, income: 0, living: 0, events: 0, eventExpenses: 0, eventIncome: 0, taxPaid: budget.taxPaid,
       saleTax: budget.saleTax || 0, planSpent: 0, planValue: 0, debt: budget.debt,
       netWorth: netWorth(state, market)
     };
     budget.ledger.forEach(function (row) {
-      var bonus = deductions(row.bonus);
-      result.income += row.gross + row.bonus - row.tax - row.insurance - bonus.tax - bonus.insurance;
+      result.income += ledgerAmounts(row).net;
       result.living += row.living;
-      result.events += row.event ? row.event.amount : 0;
+      var amount = row.event ? row.event.amount : 0;
+      result.events += amount;
+      result.eventExpenses += Math.max(0, -amount);
+      result.eventIncome += Math.max(0, amount);
     });
     var positions = {};
     state.trades.forEach(function (trade) {
@@ -172,7 +219,8 @@
 
   var api = {
     isLife: isLife, style: style, schedule: schedule, income: income, step: step,
-    setPlan: setPlan, netWorth: netWorth, emergencyMonths: emergencyMonths, summary: summary
+    setPlan: setPlan, netWorth: netWorth, emergencyMonths: emergencyMonths, summary: summary, ledgerAmounts: ledgerAmounts,
+    eventDetails: eventDetails, planFailures: planFailures, ledgerHistory: ledgerHistory, saleGain: saleGain
   };
   if (node) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { life: api });

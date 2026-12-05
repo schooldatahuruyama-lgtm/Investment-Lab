@@ -227,7 +227,7 @@ test('席を失った後も meta を監視し、月を進めずルームの削�
   runInNewContext(source, {
     InvestLab: {
       config: require('../js/config.js'), data: require('../js/data.js'), portfolio, room, market,
-      format: require('../js/format.js'), chart: { renderLine() {}, renderStack() {} },
+      life: require('../js/life.js'), format: require('../js/format.js'), chart: { renderLine() {}, renderStack() {} },
       cloud: { configured: () => true, createFirebase: () => cloud },
       session: {
         ...session,

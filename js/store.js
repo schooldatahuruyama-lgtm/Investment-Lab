@@ -13,12 +13,14 @@
         ['gross', 'tax', 'insurance', 'bonus', 'living', 'interest', 'repaid', 'borrowed'].every(function (key) {
           return isMoney(row[key]);
         }) &&
+        (row.cash === undefined || isMoney(row.cash)) && (row.debt === undefined || isMoney(row.debt)) &&
         (row.event === null || (row.event && config.LIFE.EVENTS.some(function (event) {
           return event.id === row.event.id;
         }) && isInt(row.event.amount) && Math.abs(row.event.amount) <= config.MAX_MONEY)) &&
         Array.isArray(row.plan) && Array.from(row.plan).every(function (item) {
           return item && data.product(item.productId) && isQty(item.qty) && item.qty <= config.LIFE.PLAN_QTY_MAX &&
-            isMoney(item.price) && item.price > 0 && typeof item.bought === 'boolean';
+            isMoney(item.price) && item.price > 0 && typeof item.bought === 'boolean' &&
+            (item.reason === undefined || (!item.bought && ['cash', 'debt', 'limit'].includes(item.reason)));
         });
     });
   }

@@ -6,6 +6,7 @@
   var MK = node ? require('./market.js') : root.InvestLab.market;
   var R = node ? require('./room.js') : root.InvestLab.room;
   var F = node ? require('./format.js') : root.InvestLab.format;
+  var LIFE = node ? require('./life.js') : root.InvestLab.life;
   var A = node ? require('./assess.js') : root.InvestLab.assess;
   var RISK = ['', '値動きがとても小さい', '値動きが小さい', '値動きはふつう', '値動きが大きい', '値動きがとても大きい'];
   var api = { _test: { roomControls: roomControls, newsOptions: newsOptions, newsMessage: newsMessage,
@@ -14,7 +15,8 @@
     createAutoRunner: createAutoRunner, roomRoute: roomRoute, seatNumbers: seatNumbers, evaluationMonthText: evaluationMonthText,
     evaluationRows: evaluationRows,
     levelAttrs: levelAttrs, suggestionText: suggestionText, evalDraft: evalDraft, draftChanged: draftChanged,
-    packEvaluation: packEvaluation, csvContent: csvContent, evalMemo: evalMemo } };
+    packEvaluation: packEvaluation, csvContent: csvContent, evalMemo: evalMemo,
+    modeChoices: modeChoices, modeName: modeName, createMessage: createMessage } };
   if (node) module.exports = api;
   else root.InvestLab.teacher = api;
   if (typeof document === 'undefined') return;
@@ -96,6 +98,22 @@
     if (error.code === 'permission' || error.code === 'auth') return 'この操作は許可されていません。もう一度ログインしてください。';
     if (error.code === 'code') return 'この授業ルームは、もう使えません。';
     return '操作できませんでした。もう一度ためしてください。';
+  }
+
+  function modeChoices() {
+    return [['invest', '投資を体験する', 'はじめの資金で売買'],
+      ['saving', '資産形成', '給料から貯金と積立'], ['life', '人生設計', 'できごとも起きる']];
+  }
+
+  function modeName(meta) {
+    return LIFE.isLife(meta) ? modeChoices().find(function (item) { return item[0] === meta.mode; })[1] : '';
+  }
+
+  function createMessage(error, mode) {
+    if (error.code === 'permission' && LIFE.isLife({ mode: mode })) {
+      return 'このモードのルームを作るには、Firebase の決まりを新しくする必要があります。docs/setup/firebase.md の「決まりを新しくする」を見てください。';
+    }
+    return message(error);
   }
 
   function newsMessage(error) {
@@ -333,13 +351,20 @@
     var name = h('input', { class: 'input', name: 'name', maxlength: 30, required: true });
     var error = errorBox();
     var submit = h('button', { class: 'btn btn-primary btn-big', type: 'submit', text: 'ルームを作る' });
+    var modes = choices('mode', 'モード', modeChoices(), 'invest');
+    var cash = choices('cash', 'はじめの資金', C.CASHES.map(function (amount) { return [amount, F.cashLabel(amount)]; }), C.DEFAULT_CASH);
+    modes.addEventListener('change', function () {
+      cash.querySelector('legend').textContent = LIFE.isLife({ mode: modes.querySelector('input:checked').value }) ?
+        'はじめの貯金' : 'はじめの資金';
+    });
     var form = h('form', { class: 'card', style: 'display:grid;gap:16px' }, [
       h('h2', { text: '新しいルームを作る' }),
       field('ルームの名前', name, '生徒の画面にも出ます。生徒の名前は入れないでください。'),
+      modes,
       choices('months', '期間（1 回進めると 1 か月たちます）', C.PERIODS.map(function (months) {
         return [months, F.periodLabel(months), months + ' 回'];
       }), C.DEFAULT_PERIOD),
-      choices('cash', 'はじめの資金', C.CASHES.map(function (cash) { return [cash, F.cashLabel(cash)]; }), C.DEFAULT_CASH),
+      cash,
       choices('pace', '月の進め方', [['teacher', '先生が進める', '全員が同じ月'],
         ['student', '生徒が進める', '先生が決めた月まで'], ['auto', '自動で進む', '決めた分ごと']], 'teacher'),
       productChoices(),
@@ -368,11 +393,11 @@
       try {
         var created = await S.createRoom(cloud, {
           name: roomName, months: Number(fields.get('months')), cash: Number(fields.get('cash')),
-          pace: fields.get('pace'), products: products, keep: fields.get('keep')
+          mode: fields.get('mode'), pace: fields.get('pace'), products: products, keep: fields.get('keep')
         });
         if (version === routeVersion) location.hash = '#room/' + created.room;
       } catch (failure) {
-        showError(error, message(failure));
+        showError(error, createMessage(failure, fields.get('mode')));
       } finally {
         submit.disabled = false;
       }
@@ -665,7 +690,7 @@
         actions.setRemoving(false);
       }
     });
-    show([title, expired, h('div', { class: 'grid-2' }, [h('section', { class: 'card code-box' }, [
+    show([title, modeName(meta) ? h('p', { class: 'hint', text: modeName(meta) }) : null, expired, h('div', { class: 'grid-2' }, [h('section', { class: 'card code-box' }, [
       h('div', { class: 'hero-label', text: '参加コード' }), code,
       h('p', { class: 'hint', text: '生徒は、このコードと出席番号を入れて参加します。' })
     ]), actions.pace]), actions.news, card('参加の状況', '番号をおすと、その生徒の記録を見られます', [seats]),
@@ -712,40 +737,74 @@
         h('span', { class: 'trade-what', text: product.name + ' ' + trade.qty.toLocaleString('ja-JP') + product.unit }),
         h('span', { class: 'row-sub num', text: F.monthLabel(trade.month) + '・' + F.yen(trade.price * trade.qty) })
       ]),
-      h('div', { class: 'chips' }, trade.reasons.map(function (id) {
+      trade.auto ? h('p', { class: 'row-sub', text: D.AUTO_REASON.label }) : h('div', { class: 'chips' }, trade.reasons.map(function (id) {
         var reason = D.REASONS.find(function (item) { return item.id === id; });
         return reason ? h('span', { class: 'chip', text: reason.label }) : null;
       })),
-      trade.note ? h('p', { class: 'quote', text: trade.note }) : h('p', { class: 'hint', text: '（理由の文はありません）' }),
+      trade.auto ? null : trade.note ? h('p', { class: 'quote', text: trade.note }) : h('p', { class: 'hint', text: '（理由の文はありません）' }),
       h('p', { class: 'row-sub', text: 'そのあとの値動き：' + F.change(outcome.changePct).text + '（' + outcome.monthsPassed + ' か月）' }),
-      trade.reflection ? h('p', { class: 'quote', text: 'ふり返り：' + trade.reflection }) : null
+      !trade.auto && trade.reflection ? h('p', { class: 'quote', text: 'ふり返り：' + trade.reflection }) : null
     ]);
+  }
+
+  function ledgerHistory(state) {
+    var headings = ['月', '手取り', '生活費', 'できごと', '積立', '現金', '借り入れ'];
+    return card('家計の記録', '月ごと', [h('div', { class: 'scroll-x', tabindex: '0', role: 'region', 'aria-label': '家計の記録' }, [
+      h('table', { class: 'tbl' }, [
+        h('thead', {}, [h('tr', {}, headings.map(function (label) { return h('th', { scope: 'col', text: label }); }))]),
+        h('tbody', {}, LIFE.ledgerHistory(state).map(function (row) {
+          return h('tr', {}, [
+            h('td', { text: F.monthLabel(row.month) }),
+            h('td', { class: 'num' }, [F.yen(row.net), row.bonus ? h('br') : null,
+              row.bonus ? h('span', { class: 'ledger-sub', text: 'ボーナスをふくむ' }) : null]),
+            h('td', { class: 'num', text: F.yen(row.living) }),
+            h('td', { text: row.event ? row.event.title + (row.eventAmount ? ' ' + F.signYen(row.eventAmount) : '') : '—' }),
+            h('td', { class: 'num' }, [F.yen(row.plan)].concat(row.planFailures.map(function (message) {
+              return h('div', { class: 'ledger-sub', text: message });
+            }))),
+            h('td', { class: 'num', text: row.cash === undefined ? '—' : F.yen(row.cash) }),
+            h('td', { class: 'num', text: row.debt === undefined ? '—' : F.yen(row.debt) })
+          ]);
+        }))
+      ])
+    ])]);
   }
 
   function studentRecord(state, meta) {
     var market = MK.generateMarket(meta.seed, meta.months, R.marketOptions(meta));
     var val = L.portfolio.valuation(state, market);
-    var stats = [
+    var household = LIFE.isLife(state);
+    var stats = (household ? [
+      ['純資産', F.yen(val.netWorth)], ['くらし方', LIFE.style(state.life.style).label], ['借り入れ', F.yen(val.debt)]
+    ] : [
       ['総資産', F.yen(val.total)], ['はじめからの増減', F.signYen(val.pnl) + '　' + F.change(val.returnPct).text]
-    ].map(function (stat) {
+    ]).map(function (stat) {
       return h('div', {}, [h('div', { class: 'stat-label', text: stat[0] }), h('div', { class: 'stat-value num', text: stat[1] })]);
     });
     var parts = val.byType.map(function (type) { return { name: type.name, color: type.color, share: type.share }; });
     parts.push({ name: '現金', color: '#b6bfcc', share: val.cashShare });
     return [
       h('div', { class: 'grid-2' }, [
-        card('資産の推移', '参考', [
+        card(household ? '純資産の推移' : '資産の推移', '参考', [
           h('div', { class: 'stats', style: 'margin:0 0 10px' }, stats),
           chartBox(function (el) {
             L.chart.renderLine(el, {
-              label: '資産の推移', format: F.yen,
+              label: household ? '純資産の推移' : '資産の推移', format: F.yen,
               points: state.assetHistory.map(function (value, month) { return { label: F.monthLabel(month), value: value }; }),
-              baseline: { value: state.startCash, label: 'はじめの資金' }
+              baseline: { value: state.startCash, label: household ? 'はじめの貯金' : 'はじめの資金' }
             });
           })
         ]),
         card('資産の分け方', null, [chartBox(function (el) { L.chart.renderStack(el, parts); })])
       ]),
+      household ? card('積立', '毎月、決まった数を買う', state.life.plan.length ? [
+        h('div', { class: 'ledger' }, state.life.plan.map(function (item) {
+          var product = D.product(item.productId);
+          return h('div', { class: 'ledger-row' }, [h('span', { text: product.name }),
+            h('span', { class: 'num', text: '毎月 ' + item.qty + ' ' + product.unit })]);
+        }))
+      ] : [h('p', { class: 'hint', text: 'まだ積立をしていません。' })]) : null,
+      household ? ledgerHistory(state) : null,
       h('h2', { class: 'month-head', text: '売買と理由（新しい順。全 ' + state.trades.length + ' 件）' })
     ].concat(state.trades.slice().reverse().map(function (trade) { return tradeCard(state, market, trade); }));
   }
@@ -1076,7 +1135,8 @@
       h('section', { class: 'card', style: 'display:grid;gap:10px' }, [
         h('h2', { text: '全体のメモ' }), comment,
         h('div', { class: 'btn-row' }, [save, h('span', {
-          class: 'hint', style: 'align-self:center', text: '参考: 総資産 ' + F.yen(entry.suggestion.reference.total)
+          class: 'hint', style: 'align-self:center', text: LIFE.isLife(entry.state) ? '参考: 純資産 ' + F.yen(entry.suggestion.reference.total - entry.state.life.debt) :
+            '参考: 総資産 ' + F.yen(entry.suggestion.reference.total)
         })]), status, error
       ])
     ]);
