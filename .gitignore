@@ -1,2 +1,7 @@
 node_modules/
 .DS_Store
+
+# 確認用スクリプトが誤って作る画面写真
+/undefined/
+/http:/
+/https:/
