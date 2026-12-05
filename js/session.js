@@ -333,6 +333,21 @@
     }, onError);
   }
 
+  function watchSeat(cloud, room, no, uid, onLost, onError) {
+    var stopped = false;
+    var unwatch = cloud.watch(paths.seat(room, no), function (value) {
+      if (!stopped && (value === null || value !== uid)) onLost();
+    }, function (error) {
+      if (stopped) return;
+      if (error.code === 'permission') onLost();
+      else if (onError) onError(error);
+    });
+    return function () {
+      stopped = true;
+      unwatch();
+    };
+  }
+
   async function listRooms(cloud, now) {
     var uid = teacher(cloud);
     var index = await cloud.get(paths.teacherRooms(uid));
@@ -445,7 +460,7 @@
   var api = {
     currentKey: currentKey, localRecord: localRecord, latestState: latestState, recordStatus: recordStatus, join: join, resume: resume, createSync: createSync, leave: leave, keepUntil: keepUntil,
     createRoom: createRoom, listRooms: listRooms, deleteRoom: deleteRoom, watchRoom: watchRoom,
-    advanceTo: advanceTo, forceNews: forceNews, watchMeta: watchMeta,
+    advanceTo: advanceTo, forceNews: forceNews, watchMeta: watchMeta, watchSeat: watchSeat,
     loadStudent: loadStudent, loadClass: loadClass, loadEvals: loadEvals, saveEval: saveEval, releaseSeat: releaseSeat
   };
   if (node) module.exports = api;

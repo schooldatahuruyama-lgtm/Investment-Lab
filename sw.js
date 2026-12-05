@@ -1,7 +1,7 @@
 // アプリのファイルと読みこんだフォントを保存し、オフラインでも開けるようにする。
 'use strict';
 
-const VERSION = '2026-12-05-858b2f8c55';
+const VERSION = '2026-12-05-3d458cc599';
 const CACHE_PREFIX = 'investlab-';
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 const FONT_CACHE = 'investlab-fonts-v1';

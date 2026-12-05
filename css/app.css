@@ -249,6 +249,19 @@ textarea { width: 100%; border: 1px solid #b9c2d0; border-radius: 10px; padding:
 .code-box { text-align: center; display: grid; gap: 4px; align-content: center; }
 .code-big { font-size: clamp(44px, 9vw, 84px); font-weight: 700; letter-spacing: .18em; line-height: 1.15; color: var(--accent); padding-left: .18em; }
 .seat-none { color: var(--sub); }
+.level { display: inline-grid; place-items: center; min-width: 34px; height: 34px; border-radius: 8px; font-weight: 700; border: 1px solid transparent; }
+.level-A { background: var(--accent); color: #fff; }
+.level-B { background: var(--accent-soft); color: var(--accent); }
+.level-C { background: #fff; border-color: #9aa5b5; color: #3d4756; }
+.level-edit { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #f2a600; }
+.tbl-center th, .tbl-center td { text-align: center; }
+.legend-line { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: 16px; color: var(--sub); align-items: center; }
+.legend-line > span { display: inline-flex; align-items: center; gap: 4px; }
+.legend-line .level-edit { margin-right: 4px; }
+.eval-row { display: grid; grid-template-columns: 6.5em auto 1fr; gap: 6px 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
+.eval-row:first-child { border-top: 0; }
+.eval-pick { display: flex; gap: 6px; }
+@media (max-width: 600px) { .eval-row { grid-template-columns: 1fr auto; } .eval-row > :last-child { grid-column: 1 / -1; } }
 .tbl .left { text-align: left; }
 .tbl th:first-child { white-space: nowrap; }
 button.linkish { white-space: nowrap; border: 0; background: none; color: var(--accent); font-weight: 700; text-decoration: underline; min-height: 44px; padding: 0 6px; }

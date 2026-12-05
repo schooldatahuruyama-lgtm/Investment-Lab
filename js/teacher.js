@@ -6,11 +6,15 @@
   var MK = node ? require('./market.js') : root.InvestLab.market;
   var R = node ? require('./room.js') : root.InvestLab.room;
   var F = node ? require('./format.js') : root.InvestLab.format;
+  var A = node ? require('./assess.js') : root.InvestLab.assess;
   var RISK = ['', '値動きがとても小さい', '値動きが小さい', '値動きはふつう', '値動きが大きい', '値動きがとても大きい'];
   var api = { _test: { roomControls: roomControls, newsOptions: newsOptions, newsMessage: newsMessage,
     newsSelection: newsSelection, roomMonthText: roomMonthText, studentTargets: studentTargets,
     selectedProducts: selectedProducts, basicProducts: basicProducts, riskText: riskText,
-    createAutoRunner: createAutoRunner } };
+    createAutoRunner: createAutoRunner, roomRoute: roomRoute, seatNumbers: seatNumbers, evaluationMonthText: evaluationMonthText,
+    evaluationRows: evaluationRows,
+    levelAttrs: levelAttrs, suggestionText: suggestionText, evalDraft: evalDraft, draftChanged: draftChanged,
+    packEvaluation: packEvaluation, csvContent: csvContent, evalMemo: evalMemo } };
   if (node) module.exports = api;
   else root.InvestLab.teacher = api;
   if (typeof document === 'undefined') return;
@@ -32,6 +36,9 @@
   var routeVersion = 0;
   var charts = [];
   var loginError = '';
+  var dirtyEvaluation;
+  var renderedHash, routeIndex;
+  var leaveEvaluationMessage = '保存していない変更があります。移りますか？';
 
   function teacherStorage(storage) {
     return {
@@ -227,7 +234,12 @@
   }
 
   function back(hash, text) {
-    return button('btn btn-ghost', text, function () { location.hash = hash; });
+    return button('btn btn-ghost', text, function () {
+      if (hash === location.hash) return;
+      if (dirtyEvaluation && dirtyEvaluation() && !root.confirm(leaveEvaluationMessage)) return;
+      clearEvaluationGuard();
+      location.hash = hash;
+    });
   }
 
   function login() {
@@ -626,7 +638,9 @@
 
   function roomScreen(room, meta, version) {
     var error = errorBox();
-    var title = heading(meta.name, [back('#rooms', 'ルームの一覧へ')]);
+    var evaluation = back('#room/' + room + '/eval', '学習評価');
+    evaluation.className = 'btn';
+    var title = heading(meta.name, [evaluation, back('#rooms', 'ルームの一覧へ')]);
     var code = h('div', { class: 'code-big num', text: meta.code });
     var actions = roomActions(room, meta);
     var expired = h('p', { class: 'notice', text: '期限が過ぎています。記録の確認が終わったら、このルームを消してください。' });
@@ -753,8 +767,10 @@
       }
     });
     release.disabled = !results[1];
+    var evaluation = back('#room/' + room + '/eval/' + no, '学習評価を見る');
+    evaluation.className = 'btn';
     show([
-      heading('出席番号 ' + no + ' 番', [release, back('#room/' + room, meta.name + ' へもどる')]),
+      heading('出席番号 ' + no + ' 番', [release, evaluation, back('#room/' + room, meta.name + ' へもどる')]),
       h('p', { class: 'hint', text: '「席を空ける」は、生徒が端末を替えるときに使います。記録は残り、次に入った端末が続きから使います。' }), error
     ].concat(record.state ? studentRecord(record.state, meta) : [
       h('p', { class: 'empty', text: record.broken ? 'この番号の記録が読めません。' : 'まだ記録がありません。' })
@@ -762,10 +778,348 @@
     drawCharts();
   }
 
+  function roomRoute(hash) {
+    var path = /^#room\/([A-Za-z0-9]{20})(?:\/(eval)(?:\/([^/]*))?|\/([1-9][0-9]?))?$/.exec(hash);
+    if (!path) return null;
+    var no = path[3] === undefined ? path[4] : path[3];
+    return {
+      room: path[1],
+      screen: path[2] ? (no === undefined ? 'eval' : 'evalOne') : (no ? 'student' : 'room'),
+      no: /^[1-9][0-9]?$/.test(no || '') ? Number(no) : null
+    };
+  }
+
+  function seatNumbers(seats, summaries) {
+    var numbers = new Set();
+    [seats, summaries].forEach(function (entries) {
+      Object.keys(entries || {}).forEach(function (no) {
+        if (/^[1-9][0-9]?$/.test(no) && entries[no]) numbers.add(Number(no));
+      });
+    });
+    return Array.from(numbers).sort(function (a, b) { return a - b; });
+  }
+
+  function evaluationRows(records, saved, market) {
+    return records.slice().sort(function (a, b) { return a.no - b.no; }).map(function (record) {
+      if (!record.state) return Object.assign({}, record, {
+        notice: record.error === 'empty' ? '記録がありません' : '記録を読めません'
+      });
+      var suggestion = A.evaluate(record.state, market);
+      return Object.assign({}, record, { market: market, suggestion: suggestion, evaluation: A.merge(suggestion, saved[record.no]) });
+    });
+  }
+
+  function levelAttrs(level, edited) {
+    return {
+      class: 'level level-' + level + (edited ? ' level-edit' : ''),
+      role: 'img', 'aria-label': level + ' ' + A.LEVEL_LABELS[level] + (edited ? '（先生が直した）' : ''),
+      text: level
+    };
+  }
+
+  function evalTable(path, rows) {
+    var labels = ['出席番号'].concat(A.VIEWS.map(function (view) { return view.label; }), ['取引']);
+    return h('div', { class: 'scroll-x' }, [h('table', { class: 'tbl tbl-center' }, [
+      h('thead', {}, [h('tr', {}, labels.map(function (label, i) {
+        return h('th', { scope: 'col', class: i === 0 ? 'left' : null, text: label });
+      }))]),
+      h('tbody', {}, rows.map(function (entry) {
+        var number = back(path + '/' + entry.no, entry.no + ' 番');
+        number.className = 'linkish num';
+        var cells = entry.evaluation ? entry.evaluation.views.map(function (view) {
+          return h('td', {}, [h('span', levelAttrs(view.level, view.edited))]);
+        }).concat([h('td', { class: 'num', text: entry.state.trades.length + ' 件' })]) : [
+          h('td', { class: 'left seat-none', colspan: labels.length - 1, text: entry.notice })
+        ];
+        return h('tr', {}, [h('td', { class: 'left' }, [number])].concat(cells));
+      }))
+    ])]);
+  }
+
+  function evalLegend() {
+    var entries = A.LEVELS.map(function (level) { return [level, A.LEVEL_LABELS[level], false]; });
+    entries.push(['B', '先生が直した', true]);
+    return h('div', { class: 'legend-line', style: 'margin-top:12px' }, entries.map(function (entry) {
+      return h('span', {}, [
+        h('span', Object.assign(levelAttrs(entry[0], entry[2]), { 'aria-hidden': 'true' })),
+        entry[2] ? null : h('span', { class: 'sr-only', text: entry[0] }),
+        h('span', { text: entry[1] })
+      ]);
+    }));
+  }
+
+  function evalBars(items, measure) {
+    return h('div', { class: 'bar-list' }, items.map(function (item) {
+      var bar = measure(item);
+      return h('div', { class: 'bar-item' }, [
+        h('span', { text: item.label }),
+        h('span', { class: 'bar-track', 'aria-hidden': 'true' }, [h('span', { style: 'width:' + bar.share * 100 + '%' })]),
+        h('span', { class: 'num', text: bar.text })
+      ]);
+    }));
+  }
+
+  function csvContent(rows, meta, kind, now) {
+    if (!rows.length) return null;
+    var list = rows.filter(function (entry) { return entry.evaluation; });
+    return {
+      text: kind === 'students' ? A.csvStudents(list, meta) : A.csvTrades(list, meta),
+      name: A.csvName(meta, kind, now)
+    };
+  }
+
+  function downloadCsv(csv) {
+    var blob = new Blob([csv.text], { type: 'text/csv;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var link = h('a', { href: url, download: csv.name });
+    try {
+      document.body.appendChild(link);
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+    }
+  }
+
+  function evaluationMonthText(meta) {
+    if (meta.pace === 'student') {
+      return '生徒が進める（' + (meta.month ? F.monthLabel(meta.month) + 'まで進められます' : 'まだ進められません') + '）';
+    }
+    return F.monthLabel(meta.month) + (meta.month ? 'まで' : '');
+  }
+
+  function evaluationList(room, meta, rows) {
+    var status = h('p', { role: 'status', class: 'hint' });
+    var title = heading('学習評価', [
+      csvButton('CSV で出力（生徒の一覧）', 'students'),
+      csvButton('CSV で出力（取引）', 'trades'),
+      back('#room/' + room, meta.name + ' へもどる')
+    ]);
+    function csvButton(label, kind) {
+      var control = button('btn', label, function () {
+        var csv = csvContent(rows, meta, kind, Date.now());
+        if (!csv) return;
+        downloadCsv(csv);
+        status.textContent = 'CSV を出力しました。';
+      });
+      control.disabled = !rows.length;
+      return control;
+    }
+    if (!rows.length) {
+      show([title, h('p', { class: 'empty', text: 'まだだれも参加していません。' })]);
+      return;
+    }
+    var summary = A.classSummary(rows.filter(function (entry) { return entry.evaluation; }));
+    var counts = evalBars(summary.levels, function (view) {
+      var count = view.A + view.B;
+      return { share: count / Math.max(summary.count, 1), text: count + '/' + summary.count };
+    });
+    var reasons = evalBars(summary.reasons, function (reason) {
+      return { share: reason.count / Math.max(summary.trades, 1), text: reason.count + ' 件' };
+    });
+    var holdings = evalBars(summary.holdings, function (holding) {
+      return { share: holding.share, text: Math.round(holding.share * 100) + '%' };
+    });
+    show([
+      title, status,
+      h('p', { class: 'notice', text: '記録から出した「案」です。番号をおすと根拠を見て、先生が直せます。資産額や増減は評価に使っていません。' }),
+      card('観点ごとの評価', evaluationMonthText(meta), [
+        evalTable('#room/' + room + '/eval', rows), evalLegend()
+      ]),
+      h('div', { class: 'grid-2' }, [
+        card('クラス全体の傾向', 'A・B の人数', [counts]),
+        card('えらばれた理由', 'クラス全体', [reasons])
+      ]),
+      card('持っている商品の種類', 'クラスの平均', [holdings])
+    ]);
+  }
+
+  function suggestionText(view, level) {
+    return '案: ' + view.suggested + '（' + view.why + '）' +
+      (level === view.suggested ? '' : '　→ 先生が ' + level + ' に直した');
+  }
+
+  function evalDraft(views, comment) {
+    return {
+      views: Object.fromEntries(views.map(function (view) { return [view.id, { level: view.level, memo: view.memo }]; })),
+      comment: comment
+    };
+  }
+
+  function draftChanged(before, after) {
+    return before.comment !== after.comment || A.VIEWS.some(function (view) {
+      var original = before.views[view.id], current = after.views[view.id];
+      return original.level !== current.level || original.memo !== current.memo;
+    });
+  }
+
+  function packEvaluation(draft, suggestion, now, max) {
+    if (draft.comment.length > max || Object.values(draft.views).some(function (view) { return view.memo.length > max; })) {
+      return { error: 'invalid' };
+    }
+    return A.pack(draft.views, draft.comment, suggestion, now);
+  }
+
+  function evalMemo(tag, label, value, style, max) {
+    var input = h(tag, { class: 'input', style: style, maxlength: max, 'aria-label': label });
+    input.value = value;
+    return input;
+  }
+
+  function evalEditorRow(view) {
+    var selected = view.level;
+    var evidence = h('div', { class: 'row-sub', text: suggestionText(view, selected), 'aria-live': 'polite' });
+    var memo = evalMemo('input', view.label + 'のメモ', view.memo, 'font-size:17px;min-height:44px;margin-top:6px', C.ASSESS.MEMO_MAX);
+    var choices = A.LEVELS.map(function (level, index) {
+      var control = button('level', level, function () { choose(index); });
+      control.setAttribute('role', 'radio');
+      control.setAttribute('aria-label', level + ' ' + A.LEVEL_LABELS[level]);
+      control.addEventListener('keydown', function (event) {
+        var step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        var next = (index + step + choices.length) % choices.length;
+        choose(next);
+        choices[next].focus();
+      });
+      return control;
+    });
+    function update() {
+      choices.forEach(function (control, i) {
+        var checked = A.LEVELS[i] === selected;
+        control.className = 'level level-' + (checked ? selected : 'C');
+        control.style.opacity = checked ? '' : '.45';
+        control.setAttribute('aria-checked', String(checked));
+        control.tabIndex = checked ? 0 : -1;
+      });
+    }
+    function choose(index) {
+      selected = A.LEVELS[index];
+      update();
+      evidence.textContent = suggestionText(view, selected);
+      refreshEvaluationGuard();
+    }
+    memo.addEventListener('input', refreshEvaluationGuard);
+    update();
+    return {
+      element: h('div', { class: 'eval-row' }, [
+        h('strong', { text: view.label }),
+        h('div', { class: 'eval-pick', role: 'radiogroup', 'aria-label': view.label }, choices),
+        h('div', {}, [evidence, memo])
+      ]),
+      read: function () { return { id: view.id, level: selected, memo: memo.value }; }
+    };
+  }
+
+  function warnBeforeUnload(event) {
+    if (dirtyEvaluation && dirtyEvaluation()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  }
+
+  function refreshEvaluationGuard() {
+    if (dirtyEvaluation && dirtyEvaluation()) root.addEventListener('beforeunload', warnBeforeUnload);
+    else root.removeEventListener('beforeunload', warnBeforeUnload);
+  }
+
+  function clearEvaluationGuard() {
+    dirtyEvaluation = null;
+    refreshEvaluationGuard();
+  }
+
+  function missingEvaluation(room) {
+    show([
+      h('p', { class: 'empty', text: 'この番号の記録はありません。' }),
+      back('#room/' + room + '/eval', '学習評価へもどる')
+    ]);
+  }
+
+  function evaluationEditor(room, entry, version) {
+    var current = entry.evaluation;
+    var saved = evalDraft(current.views, current.comment);
+    var rows = current.views.map(evalEditorRow);
+    var comment = evalMemo('textarea', '全体のメモ', current.comment, 'min-height:96px;font-size:18px', C.ASSESS.MEMO_MAX);
+    var status = h('p', { role: 'status', class: 'hint' });
+    var error = errorBox();
+    var trades = back('#room/' + room + '/' + entry.no, '売買と理由を見る');
+    trades.className = 'btn';
+    function read() {
+      return evalDraft(rows.map(function (row) { return row.read(); }), comment.value);
+    }
+    dirtyEvaluation = function () { return draftChanged(saved, read()); };
+    comment.addEventListener('input', refreshEvaluationGuard);
+
+    var save = button('btn btn-primary', '保存する', async function () {
+      if (save.disabled) return;
+      var draft = read();
+      var packed = packEvaluation(draft, entry.suggestion, Date.now(), C.ASSESS.MEMO_MAX);
+      status.textContent = '';
+      showError(error, packed && packed.error === 'invalid' ? 'メモは 200 文字までです。' : '');
+      if (packed && packed.error === 'invalid') return;
+      save.disabled = true;
+      try {
+        await S.saveEval(cloud, room, entry.no, packed);
+        if (version !== routeVersion) return;
+        saved = draft;
+        refreshEvaluationGuard();
+        status.textContent = '保存しました。';
+      } catch (failure) {
+        showError(error, message(failure));
+      } finally {
+        save.disabled = false;
+      }
+    });
+    show([
+      heading('出席番号 ' + entry.no + ' 番の学習評価', [trades, back('#room/' + room + '/eval', '学習評価へもどる')]),
+      card('観点ごとの評価', '案と、その根拠', rows.map(function (row) { return row.element; })),
+      h('section', { class: 'card', style: 'display:grid;gap:10px' }, [
+        h('h2', { text: '全体のメモ' }), comment,
+        h('div', { class: 'btn-row' }, [save, h('span', {
+          class: 'hint', style: 'align-self:center', text: '参考: 総資産 ' + F.yen(entry.suggestion.reference.total)
+        })]), status, error
+      ])
+    ]);
+  }
+
+  async function loadEvaluation(path, meta, version) {
+    var room = path.room;
+    var one = path.screen === 'evalOne';
+    var numbers = [path.no];
+    if (!one) {
+      var entries = await Promise.all([cloud.get(R.paths.seats(room)), cloud.get(R.paths.summaries(room))]);
+      if (version !== routeVersion) return;
+      numbers = seatNumbers(entries[0], entries[1]);
+    }
+    if (!numbers.length) {
+      evaluationList(room, meta, []);
+      return;
+    }
+    var loaded = await Promise.all([S.loadClass(cloud, room, meta, numbers), S.loadEvals(cloud, room)]);
+    if (version !== routeVersion) return;
+    var failed = loaded[0].find(function (record) {
+      return record.error && record.error !== 'empty' && record.error !== 'broken';
+    });
+    if (failed) throw Object.assign(new Error(failed.error), { code: failed.error });
+    if (one && !loaded[0][0].state) {
+      missingEvaluation(room);
+      return;
+    }
+    var market = MK.generateMarket(meta.seed, meta.months, R.marketOptions(meta));
+    var rows = evaluationRows(loaded[0], loaded[1], market);
+    if (one) evaluationEditor(room, rows[0], version);
+    else evaluationList(room, meta, rows);
+  }
+
   function drawCharts() { charts.forEach(function (draw) { draw(); }); }
 
   async function route() {
     var version = ++routeVersion;
+    clearEvaluationGuard();
+    renderedHash = location.hash;
+    var index = history.state && history.state.routeIndex;
+    routeIndex = Number.isInteger(index) ? index : (routeIndex || 0) + 1;
+    history.replaceState({ routeIndex: routeIndex }, '');
     if (stopWatching) stopWatching();
     stopWatching = null;
     charts = [];
@@ -774,28 +1128,56 @@
       login();
       return;
     }
-    var path = /^#room\/([A-Za-z0-9]{20})(?:\/([1-9][0-9]?))?$/.exec(location.hash);
+    var path = roomRoute(location.hash);
     if (!path) {
       await roomList(version);
       return;
     }
 
-    var room = path[1];
-    var fallback = back(path[2] ? '#room/' + room : '#rooms', path[2] ? 'ルームへもどる' : 'ルームの一覧へ');
-    show([heading('記録を読みこんでいます。', [fallback])]);
+    var room = path.room;
+    var evaluation = path.screen === 'eval' || path.screen === 'evalOne';
+    if (path.screen === 'evalOne' && path.no === null) {
+      missingEvaluation(room);
+      return;
+    }
+    var fallback = path.screen === 'evalOne' ? back('#room/' + room + '/eval', '学習評価へもどる') :
+      path.screen === 'room' ? back('#rooms', 'ルームの一覧へ') : back('#room/' + room, 'ルームへもどる');
+    show(evaluation ? [
+      heading('学習評価', [fallback]),
+      h('p', { role: 'status', class: 'hint', text: '記録を読みこんでいます…' })
+    ] : [heading('記録を読みこんでいます。', [fallback])]);
     try {
-      var meta = await cloud.get(L.room.paths.meta(room));
+      var meta = await cloud.get(R.paths.meta(room));
       if (version !== routeVersion) return;
       if (!meta || meta.owner !== user.uid) {
+        if (evaluation) throw Object.assign(new Error('code'), { code: 'code' });
         show([heading('この授業ルームは、もう使えません。', [fallback])]);
-      } else if (path[2]) {
-        await studentScreen(room, Number(path[2]), meta, version);
+      } else if (evaluation) {
+        await loadEvaluation(path, meta, version);
+      } else if (path.screen === 'student') {
+        await studentScreen(room, path.no, meta, version);
       } else {
         roomScreen(room, meta, version);
       }
     } catch (error) {
-      if (version === routeVersion) show([heading('授業ルーム', [fallback]), h('p', { class: 'error', role: 'alert', text: message(error) })]);
+      if (version !== routeVersion) return;
+      show([
+        heading(evaluation ? '学習評価' : '授業ルーム', [fallback]),
+        h('p', { class: 'error', role: 'alert', text: message(error) }),
+        evaluation ? button('btn', 'もう一度読みこむ', route) : null
+      ]);
     }
+  }
+
+  function hashChanged() {
+    if (location.hash === renderedHash) return;
+    if (dirtyEvaluation && dirtyEvaluation() && !root.confirm(leaveEvaluationMessage)) {
+      var index = history.state && history.state.routeIndex;
+      if (Number.isInteger(index) && index !== routeIndex) history.go(routeIndex - index);
+      else history.replaceState({ routeIndex: routeIndex }, '', renderedHash);
+      return;
+    }
+    void route();
   }
 
   function openRooms() {
@@ -803,7 +1185,7 @@
     return route();
   }
 
-  root.addEventListener('hashchange', route);
+  root.addEventListener('hashchange', hashChanged);
   var resizeTimer;
   root.addEventListener('resize', function () {
     clearTimeout(resizeTimer);
@@ -814,7 +1196,7 @@
     stopWatching = null;
   });
   root.addEventListener('pageshow', function (event) {
-    if (event.persisted) void route();
+    if (event.persisted && !(dirtyEvaluation && dirtyEvaluation())) void route();
   });
   if ('serviceWorker' in navigator &&
       (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
@@ -846,6 +1228,6 @@
     }, { once: true });
   }
 
-  if (cloud && cloud.currentUser() && cloud.currentUser().teacher) void openRooms();
+  if (!location.hash && cloud && cloud.currentUser() && cloud.currentUser().teacher) void openRooms();
   else void route();
 })(typeof self !== 'undefined' ? self : this);

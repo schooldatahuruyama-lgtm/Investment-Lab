@@ -192,7 +192,8 @@
   var api = { _test: { tradeMarks: tradeMarks, checkOrder: checkOrder, newsMonths: newsMonths, warnings: warnings,
     canStart: canStart, shouldSave: shouldSave, resetOutcome: resetOutcome, fontUrls: fontUrls, joinInput: joinInput, joinMessage: joinMessage,
     storageAction: storageAction, storageRecordAction: storageRecordAction, syncNotice: syncNotice, advanceControl: advanceControl,
-    metaUpdate: metaUpdate, marketBehind: marketBehind, metaRetry: metaRetry, leaveMessage: leaveMessage, marketProducts: marketProducts } };
+    metaUpdate: metaUpdate, marketBehind: marketBehind, metaRetry: metaRetry, leaveMessage: leaveMessage, marketProducts: marketProducts,
+    seatLossStatus: seatLossStatus } };
   if (node) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { app: api });
   if (typeof document === 'undefined') return;
@@ -246,7 +247,7 @@
     // 授業用の保存領域を開けなくても、1 人ではじめる画面は使える。
   }
   var store, broken, clearFailed, unavailable, hasSavedRecord, soloState;
-  var game, market, classroom, sync, syncStatus, stopMeta, retryMeta, metaError, savesPending, newNewsMonth;
+  var game, market, classroom, sync, syncStatus, stopMeta, stopSeat, retryMeta, metaError, savesPending, newNewsMonth;
   var resumeFailed = false, joinError = '';
   var ui = { tab: 'home', productId: null, lesson: null, summary: false, dialog: null, newsFrom: 0, notice: '' };
 
@@ -275,15 +276,18 @@
 
   function resetNews() { ui.newsFrom = game ? Math.max(0, game.month - 5) : 0; }
 
-  function lostSeat() { return !!sync && (syncStatus === 'lost' || syncStatus === 'left' || syncStatus === 'closed'); }
+  function lostSeat() {
+    return !!sync && (syncStatus === 'checking' || syncStatus === 'lost' || syncStatus === 'left' || syncStatus === 'closed');
+  }
   function canBuy(id) { return !classroom || R.allowed(classroom.meta, id); }
 
   function marketWaiting() { return classroom && marketBehind(game, classroom.meta); }
 
-  function stopRoomMeta() {
+  function stopRoomWatching() {
     if (stopMeta) stopMeta();
     if (retryMeta) retryMeta.stop();
-    stopMeta = retryMeta = null;
+    if (stopSeat) stopSeat();
+    stopMeta = stopSeat = retryMeta = null;
   }
 
   function adoptRecordMeta(record) {
@@ -313,11 +317,12 @@
   function watchRoomMeta(active) {
     var path = R.paths.meta(classroom.room);
     function receive(meta) {
-      if (active !== sync || lostSeat()) return;
+      if (active !== sync) return;
       if (!meta || meta.closed) {
         reportSync(active, 'closed');
         return;
       }
+      if (lostSeat()) return;
       if (R.validateMeta(meta).length) {
         fail({ code: 'invalid' });
         return;
@@ -353,9 +358,9 @@
     }
 
     function fail(error) {
-      if (active !== sync || lostSeat()) return;
+      if (active !== sync) return;
       if (error.code === 'permission' || error.code === 'auth') reportSync(active, 'closed');
-      else {
+      else if (!lostSeat()) {
         metaError = joinMessage('network');
         retryMeta.schedule();
         updateNotices();
@@ -366,11 +371,13 @@
       return active === sync && !lostSeat() && (metaError || marketWaiting());
     }, root);
     var stop = S.watchMeta(cloud, classroom.room, receive, fail);
-    if (lostSeat()) stop();
+    if (syncStatus === 'closed' || syncStatus === 'left') stop();
     else {
       stopMeta = stop;
-      if (marketWaiting()) void retryMeta.run();
-      else retryMeta.schedule();
+      if (!lostSeat()) {
+        if (marketWaiting()) void retryMeta.run();
+        else retryMeta.schedule();
+      }
     }
   }
 
@@ -380,15 +387,43 @@
     toast(message);
   }
 
+  async function seatLossStatus(cloud, path) {
+    try {
+      var meta = await cloud.get(path);
+      return !meta || meta.closed ? 'closed' : 'lost';
+    } catch (error) {
+      return error.code === 'permission' || error.code === 'auth' ? 'closed' : 'lost';
+    }
+  }
+
   function reportSync(active, status) {
-    if (active !== sync || lostSeat()) return;
+    if (active !== sync) return;
+    if (lostSeat() && !(status === 'closed' && (syncStatus === 'checking' || syncStatus === 'lost'))) return;
+    if (status === 'lost') {
+      status = 'checking';
+    }
     syncStatus = status;
     if (lostSeat()) {
-      stopRoomMeta();
+      if (status === 'checking') {
+        if (stopSeat) stopSeat();
+        stopSeat = null;
+        if (retryMeta) retryMeta.stop();
+      } else stopRoomWatching();
       if (ui.dialog) ui.dialog.close();
       document.querySelectorAll('[data-room-action]').forEach(function (control) { control.disabled = true; });
     }
     updateNotices();
+    if (status === 'checking') {
+      seatLossStatus(cloud, R.paths.meta(classroom.room)).then(function (next) {
+        if (active !== sync || syncStatus !== 'checking') return;
+        if (next === 'closed') reportSync(active, next);
+        else {
+          // 遅れてルームの削除が届くことがあるので、meta の監視は続ける。
+          syncStatus = next;
+          updateNotices();
+        }
+      });
+    }
   }
 
   function flushRoom() {
@@ -414,11 +449,17 @@
     sync = S.createSync(cloud, options);
     syncStatus = result.pending ? sync.status() : '';
     var active = sync;
-    if (result.pending && !result.offline) {
+    navigate(game.tutorialDone ? 'home' : 'learn', game.tutorialDone ? null : { lesson: 0 });
+    var user = cloud.currentUser();
+    var stop = S.watchSeat(cloud, result.room, result.no, user && user.uid, function () {
+      reportSync(active, 'lost');
+    });
+    if (lostSeat()) stop();
+    else stopSeat = stop;
+    watchRoomMeta(active);
+    if (!lostSeat() && result.pending && !result.offline) {
       active.flush().then(function (status) { reportSync(active, status); });
     }
-    navigate(game.tutorialDone ? 'home' : 'learn', game.tutorialDone ? null : { lesson: 0 });
-    watchRoomMeta(active);
   }
 
   function leaveRoom() {
@@ -428,7 +469,7 @@
       toast('この端末に保存した参加の印を消せませんでした。');
       return;
     }
-    stopRoomMeta();
+    stopRoomWatching();
     classroom = sync = game = market = null;
     resumeFailed = false;
     joinError = '';
@@ -1250,7 +1291,7 @@
     var action = storageAction(event, classroom);
     if (action === 'left') {
       syncStatus = 'left';
-      stopRoomMeta();
+      stopRoomWatching();
       if (ui.dialog) ui.dialog.close();
       show(false);
     } else if (action === 'reload') {
