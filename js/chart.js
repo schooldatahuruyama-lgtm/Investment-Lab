@@ -65,9 +65,10 @@
     return formatTick(v, 1, 2);
   }
 
-  function formatTick(v, manDigits, okuDigits) {
+  function formatTick(v, manDigits, largeUnitDigits) {
     var a = Math.abs(v);
-    if (a >= 100000000) return (v / 100000000).toLocaleString('ja-JP', { maximumFractionDigits: okuDigits }) + '億';
+    if (a >= 1000000000000) return (v / 1000000000000).toLocaleString('ja-JP', { maximumFractionDigits: largeUnitDigits }) + '兆';
+    if (a >= 100000000) return (v / 100000000).toLocaleString('ja-JP', { maximumFractionDigits: largeUnitDigits }) + '億';
     if (a >= 10000) return (v / 10000).toLocaleString('ja-JP', { maximumFractionDigits: manDigits }) + '万';
     return v.toLocaleString('ja-JP', { maximumFractionDigits: 2 });
   }
@@ -77,8 +78,8 @@
     for (var extra = 1; labels.some(function (label, i) { return label === labels[i - 1]; }); extra++) {
       if (extra > 6) return ticks.map(function (t) { return t.toLocaleString('ja-JP'); });
       var manDigits = Math.min(1 + extra, 4);
-      var okuDigits = 2 + extra;
-      labels = ticks.map(function (t) { return formatTick(t, manDigits, okuDigits); });
+      var largeUnitDigits = 2 + extra;
+      labels = ticks.map(function (t) { return formatTick(t, manDigits, largeUnitDigits); });
     }
     return labels;
   }

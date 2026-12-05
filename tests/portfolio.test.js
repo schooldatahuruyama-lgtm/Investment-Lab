@@ -74,10 +74,9 @@ test('月は期間をこえず、終了後は売買できない', () => {
 
 test('どんな順で売買しても、現金と保有数は負にならない', () => {
   const rng = require('../js/rng.js').create(1);
-  const data = require('../js/data.js');
   let s = fresh();
   for (let i = 0; i < 400; i++) {
-    const o = order({ productId: rng.pick(data.PRODUCTS).id, qty: rng.int(1, 300) });
+    const o = order({ productId: rng.pick(market.products()).id, qty: rng.int(1, 300) });
     const r = (rng.next() < 0.5 ? pf.buy : pf.sell)(s, M, o);
     if (r.ok) s = r.state;
     if (i % 40 === 39) s = pf.advance(s, M);
@@ -132,10 +131,9 @@ test('外貨を同じ月に 1 口ずつ買って一括で売っても、資産�
 
 test('月を進めずに 300 回売買しても総資産は変わらない', () => {
   const rng = require('../js/rng.js').create(3);
-  const data = require('../js/data.js');
   let s = fresh();
   for (let i = 0; i < 300; i++) {
-    const available = data.PRODUCTS.filter(p => s.holdings[p.id] || pf.maxBuy(s, M, p.id) > 0);
+    const available = market.products().filter(p => s.holdings[p.id] || pf.maxBuy(s, M, p.id) > 0);
     const productId = rng.pick(available).id;
     const h = s.holdings[productId];
     const max = pf.maxBuy(s, M, productId);
@@ -172,9 +170,8 @@ test('取得代金と数量が上限に近くても、按分を 1 円単位で�
 
 test('200 通りの現金と商品で買える最大の数量を返す', () => {
   const rng = require('../js/rng.js').create(2);
-  const data = require('../js/data.js');
   for (let i = 0; i < 200; i++) {
-    const productId = rng.pick(data.PRODUCTS).id;
+    const productId = rng.pick(market.products()).id;
     const cash = rng.int(0, 3000000);
     const s = { ...fresh(), cash, month: rng.int(0, M.months - 1) };
     const n = pf.maxBuy(s, M, productId);
@@ -227,12 +224,18 @@ test('買い足せる数は、保有数と合わせて数量の上限まで', ()
 
 test('保存: 金額と数量の範囲を確かめる', () => {
   const s = pf.buy(fresh(), M, order()).state;
-  for (const value of [Number.MAX_VALUE, 1e13, 1.5, -1]) {
+  for (const value of [Number.MAX_VALUE, config.MAX_MONEY + 1, 1.5, -1]) {
     assert.ok(store.validate({ ...s, assetHistory: [value] }).includes('assetHistory'));
     assert.ok(store.validate({ ...s, cash: value }).includes('cash'));
     assert.ok(store.validate({ ...s, holdings: { s_aozora: { qty: 1, cost: value } } }).includes('保有: s_aozora'));
     assert.ok(store.validate({ ...s, trades: [{ ...s.trades[0], price: value }] }).includes('取引 0'));
   }
+  const max = config.MAX_MONEY;
+  assert.deepEqual(store.validate({
+    ...s, cash: max, assetHistory: [max],
+    holdings: { s_aozora: { qty: 1, cost: max } },
+    trades: [{ ...s.trades[0], price: max }]
+  }), []);
   assert.ok(store.validate({ ...s, startCash: 123 }).includes('startCash'));
   const qty = config.MAX_QTY + 1;
   assert.ok(store.validate({ ...s, holdings: { s_aozora: { qty, cost: 0 } } }).includes('保有: s_aozora'));
@@ -265,5 +268,41 @@ test('保存: 理由の中身を確かめ、売買時には重複する理由を
   assert.deepStrictEqual(store.validate(s), []);
   for (const reasons of [[], ['bogus'], ['other'], ['growth', 'growth']]) {
     assert.ok(store.validate({ ...s, trades: [{ ...s.trades[0], reasons, note: ' ' }] }).includes('取引 0'));
+  }
+});
+
+test('取引は 1,000 件までで、上限をこえた保存済み記録も読みこめる', () => {
+  const s = pf.buy(fresh(), M, order()).state;
+  const trade = s.trades[0];
+  s.trades = Array.from({ length: config.TRADES_MAX - 1 }, (_, i) => ({ ...trade, no: i + 1 }));
+  const result = pf.buy(s, M, order());
+  assert.ok(result.ok);
+  const full = result.state;
+  assert.strictEqual(full.trades.length, 1000);
+  assert.deepStrictEqual(store.validate(full), []);
+  const before = JSON.stringify(full);
+  assert.deepStrictEqual(pf.buy(full, M, order()), { ok: false, error: 'trades' });
+  assert.deepStrictEqual(pf.sell(full, M, order()), { ok: false, error: 'trades' });
+  assert.strictEqual(JSON.stringify(full), before);
+
+  full.trades.push({ ...trade, no: config.TRADES_MAX + 1 });
+  assert.deepStrictEqual(store.validate(full), ['trades']);
+  const local = store.create({ getItem: () => JSON.stringify(full) });
+  assert.deepStrictEqual(local.load(), { state: full });
+  assert.deepStrictEqual(pf.buy(full, M, order()), { ok: false, error: 'trades' });
+});
+
+test('売却後の現金が上限をこえると、どのモードでも変更せず保存できる', () => {
+  for (const mode of config.MODES) {
+    const initial = pf.newGame({ ...fresh(), mode });
+    const s = pf.buy(initial, M, order()).state;
+    s.cash = config.MAX_MONEY;
+    const before = JSON.stringify(s);
+    assert.deepStrictEqual(pf.sell(s, M, order()), { ok: false, error: 'money' });
+    assert.strictEqual(JSON.stringify(s), before);
+    let saved;
+    const local = store.create({ setItem: (_, value) => { saved = value; }, getItem: () => saved });
+    assert.ok(local.save(s));
+    assert.deepStrictEqual(local.load(), { state: s });
   }
 });

@@ -36,12 +36,12 @@
   function evaluate(state, market) {
     var trades = state.trades.filter(function (trade) { return !trade.auto; });
     var n = trades.length;
-    var types = new Set(state.trades.map(function (trade) { return D.product(trade.productId).type; })).size;
+    var types = new Set(state.trades.map(function (trade) { return MK.product(trade.productId, state.market).type; })).size;
     var kinds = new Set(trades.flatMap(function (trade) { return trade.reasons; })).size;
     var noted = trades.filter(function (trade) { return written(trade.note); }).length;
     var news = trades.filter(function (trade) { return trade.reasons.includes('news'); });
     var hit = news.filter(function (trade) {
-      return MK.newsFor(market, trade.productId, trade.month).some(function (item) {
+      return MK.newsFor(market, trade.productId, trade.month, state.market).some(function (item) {
         return item.month >= trade.month - (C.analysisWindow - 1) && item.month <= trade.month;
       });
     }).length;
@@ -49,7 +49,7 @@
     var held = value.items.length;
     var safeValue = value.cash, hotValue = 0;
     value.items.forEach(function (item) {
-      var product = D.product(item.productId);
+      var product = MK.product(item.productId, state.market);
       if (product.type === 'deposit' || product.type === 'bond') safeValue += item.value;
       if (product.risk === 5) hotValue += item.value;
     });
@@ -130,7 +130,12 @@
     var count = list.length;
     var levels = VIEWS.map(function (view) { return Object.assign({}, view, { A: 0, B: 0, C: 0 }); });
     var reasons = P.reasonCounts({ trades: [] });
-    var holdings = D.TYPES.map(function (type) { return { type: type.id, label: type.name, share: 0 }; });
+    var types = D.TYPES.filter(function (type) {
+      return type.id !== 'custom' || list.some(function (entry) {
+        return MK.products(entry.state.market).some(function (product) { return product.custom; });
+      });
+    });
+    var holdings = types.map(function (type) { return { type: type.id, label: type.name, share: 0 }; });
     var cash = { type: 'cash', label: '現金', share: 0 };
     holdings.push(cash);
     var trades = 0;
@@ -182,13 +187,15 @@
     var rows = [['出席番号', '月', '売買', '商品', '種類', '数量', '価格', '金額', '理由', '理由の文', 'そのあとの値動き%', 'ふり返り']];
     bySeat(list).forEach(function (entry) {
       entry.state.trades.slice().sort(function (a, b) { return a.no - b.no; }).forEach(function (trade) {
-        var product = D.product(trade.productId);
+        var product = MK.product(trade.productId, entry.state.market);
         var reasons = trade.auto ? D.AUTO_REASON.label : trade.reasons.map(function (id) {
           return D.REASONS.find(function (reason) { return reason.id === id; }).label;
         }).join('／');
+        var amount = trade.qty * trade.price;
         rows.push([
           entry.no, trade.month, trade.side === 'buy' ? '買った' : '売った', product.name,
-          D.type(product.type).name, trade.qty, trade.price, trade.qty * trade.price, reasons, trade.note,
+          D.type(product.type).name, trade.qty, product.custom ? String(trade.price) : trade.price,
+          product.custom ? String(amount) : amount, reasons, trade.note,
           P.tradeOutcome(entry.state, entry.market, trade).changePct, trade.reflection
         ]);
       });

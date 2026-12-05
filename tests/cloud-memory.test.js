@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const cloud = require('../js/cloud.js');
 const room = require('../js/room.js');
+const dataset = require('../js/dataset.js');
 
 const id = 'A'.repeat(20);
 const p = room.paths;
@@ -76,7 +77,7 @@ test('同じストレージの生徒は別の利用者として同じルーム�
   }
   await assert.rejects(b.set(student, record), denied);
   await assert.rejects(b.set(result, summary), denied);
-  await assert.rejects(a.set(student, { ...record, state: ' '.repeat(200001) }), denied);
+  await assert.rejects(a.set(student, { ...record, state: ' '.repeat(room.STATE_MAX + 1) }), denied);
   await assert.rejects(a.set(student, { ...record, extra: true }), denied);
   await assert.rejects(a.set(p.student(id, 13), record), denied);
   await assert.rejects(a.set(result, { ...summary, month: 61 }), denied);
@@ -289,4 +290,97 @@ test('条件つき書きこみは競合後に最新の値でやり直し、set �
   await assert.rejects(teacher.change(path, meta => ({ ...meta, name: ' ' })), denied);
   await assert.rejects(teacher.change(path, () => null), { code: 'invalid' });
   assert.deepEqual(await teacher.get(path), next);
+});
+
+test('市場を指定したルームを作れ、市場の値をあとから変えられない', async () => {
+  const { teacher, creation, meta } = await setup();
+  const extraStart = dataset.ymAdd(dataset.bundledEnd, 1);
+  const extra = { start: extraStart, end: extraStart, USD: [150], EUR: [160], AUD: [100] };
+  const market = { kind: 'replay', start: '2008-01', extra, custom: [
+    { id: 'c1', name: '練習商品', prices: Array(25).fill(1235) }
+  ] };
+  const path = p.meta(id);
+  const value = { ...meta, market, products: { c1: true, r_eur: true } };
+  await assert.rejects(teacher.update({ ...creation, [path]: { ...value, market: { ...market, kind: 'bad' } } }), denied);
+  const { start: _, ...missingStart } = extra;
+  await assert.rejects(teacher.update({
+    ...creation, [path]: { ...value, market: { ...market, extra: missingStart } }
+  }), denied);
+  await teacher.update({ ...creation, [path]: value });
+  assert.deepEqual(await teacher.get(path), value);
+  await teacher.set(path + '/month', 1);
+  await assert.rejects(teacher.set(path + '/market/start', '2008-02'), denied);
+  await assert.rejects(teacher.remove(path + '/market/extra/start'), denied);
+  await assert.rejects(teacher.set(path + '/market/custom/0/prices/0', 1200), denied);
+  await assert.rejects(teacher.remove(path + '/market'), denied);
+  await assert.rejects(teacher.remove(path + '/market/custom'), denied);
+  assert.deepEqual(await teacher.get(path + '/market'), market);
+});
+
+test('60 か月の最大構成の記録を保存し、別の端末で読みこめる', async t => {
+  const config = require('../js/config.js');
+  const data = require('../js/data.js');
+  const portfolio = require('../js/portfolio.js');
+  const { teacher, a, userA, meta, creation, storage } = await setup();
+  const months = Math.max(...config.PERIODS);
+  const cash = Math.max(...config.CASHES);
+  const custom = Array.from({ length: 5 }, (_, i) => ({
+    id: 'c' + (i + 1), name: '商'.repeat(19) + (i + 1),
+    prices: Array(config.HISTORY + months + 1).fill(config.CUSTOM_PRICE_MAX)
+  }));
+  const market = { kind: 'replay', start: '2008-01', custom };
+  const settings = { months, cash, mode: 'life', market };
+  const longMeta = { ...meta, ...settings };
+  await teacher.update({ ...creation, [p.meta(id)]: longMeta });
+  const state = portfolio.newGame({ ...settings, seed: meta.seed });
+  const money = config.MAX_MONEY;
+  const note = 'あ'.repeat(config.NOTE_MAX);
+  const plan = custom.map(item => ({ productId: item.id, qty: config.LIFE.PLAN_QTY_MAX }));
+  state.month = months;
+  state.finished = true;
+  state.cash = money;
+  state.holdings = Object.fromEntries(custom.map(item => [
+    item.id, { qty: config.CUSTOM_QTY_MAX, cost: money }
+  ]));
+  state.assetHistory = [cash, ...Array(months).fill(-money)];
+  state.life = {
+    ...state.life, debt: money, taxPaid: money, saleTax: money, plan,
+    ledger: Array.from({ length: months }, (_, i) => ({
+      month: i + 1, gross: money, tax: money, insurance: money, bonus: money, living: money,
+      event: { id: 'appliance', amount: -money }, interest: money, repaid: money, borrowed: money,
+      plan: plan.map(item => ({ ...item, price: config.CUSTOM_PRICE_MAX, bought: false, reason: 'trades' })),
+      cash: money, debt: money
+    }))
+  };
+  state.trades = Array.from({ length: config.TRADES_MAX }, (_, i) => ({
+    no: i + 1, month: Math.floor(i * months / config.TRADES_MAX), side: 'sell',
+    productId: custom[i % custom.length].id, qty: config.CUSTOM_QTY_MAX, price: config.CUSTOM_PRICE_MAX,
+    reasons: data.REASONS.map(reason => reason.id), note, reflection: note, tax: money
+  }));
+
+  const student = p.student(id, 12);
+  await a.set(p.seat(id, 12), userA.uid);
+  const secondDevice = cloud.createMemory({ storage, authStorage: makeStorage(), random: () => 0.75 });
+  const otherStudent = await secondDevice.signInAnonymously();
+  for (const text of [note, '\u0001'.repeat(config.NOTE_MAX - 1) + 'あ']) {
+    state.trades.forEach(trade => { trade.note = text; trade.reflection = text; });
+    const json = JSON.stringify(state);
+    t.diagnostic('記録の JSON の長さ: ' + json.length + ' 文字');
+    assert.ok(json.length < room.STATE_MAX, json.length);
+    await a.set(student, { state: json, updatedAt: 1 });
+    await teacher.remove(p.seat(id, 12));
+    await secondDevice.set(p.seat(id, 12), otherStudent.uid);
+    assert.deepEqual(room.unpackState(await secondDevice.get(student), longMeta), { state });
+    await teacher.remove(p.seat(id, 12));
+    await a.set(p.seat(id, 12), userA.uid);
+  }
+});
+
+test('記録の文字数上限はルーム、練習用、Firebase の決まりで同じ', () => {
+  const { readFileSync } = require('node:fs');
+  const firebase = require('../docs/setup/rules.json');
+  const validation = firebase.rules.rooms.$room.students.$no.state['.validate'];
+  assert.equal(Number(validation.match(/\.length <= (\d+)$/)[1]), room.STATE_MAX);
+  const source = readFileSync(require.resolve('../js/cloud.js'), 'utf8');
+  assert.match(source, /value\.state\.length <= room\.STATE_MAX/);
 });

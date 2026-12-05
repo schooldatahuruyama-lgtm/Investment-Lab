@@ -1,4 +1,4 @@
-// 商品・会社・ニュースのひな形・理由の選択肢・チュートリアルの文。すべて架空のもの。
+// 商品・会社・ニュースのひな形・理由の選択肢・チュートリアルの文。
 (function (root) {
   'use strict';
 
@@ -10,7 +10,8 @@
     { id: 'deposit', name: '預貯金', color: '#f2a600', desc: '銀行にお金をあずける。ほとんど増えないが、減らない。' },
     { id: 'fx', name: '外貨', color: '#ee7fac', desc: '外国のお金。円との交換の割合（為替）で価値が変わる。' },
     { id: 'gold', name: '金', color: '#008a17', desc: '金そのものの価値。世の中が不安なときに買われやすい。' },
-    { id: 'crypto', name: '暗号資産', color: '#6a4ce2', desc: 'インターネット上のお金。値動きがとても大きい。' }
+    { id: 'crypto', name: '暗号資産', color: '#6a4ce2', desc: 'インターネット上のお金。値動きがとても大きい。' },
+    { id: 'custom', name: '先生が用意した商品', color: '#616b79', desc: '先生が用意した価格の記録です。' }
   ];
 
   var SECTORS = {
@@ -58,7 +59,13 @@
     { id: 'g_gold', type: 'gold', name: '金（ゴールド）', unit: 'g', risk: 3, start: 12000, mu: 0.02, idio: 0.12, beta: -0.15,
       desc: '金 1 グラムの値段。利子はつかないが、世の中が不安なときに買われやすい。' },
     { id: 'c_picoin', type: 'crypto', name: 'ピコイン', unit: '枚', risk: 5, start: 50000, mu: 0.10, idio: 0.55, beta: 0.5,
-      desc: 'インターネット上でやりとりするお金。理由のはっきりしない大きな値動きがあり、大きく減ることもある。' }
+      desc: 'インターネット上でやりとりするお金。理由のはっきりしない大きな値動きがあり、大きく減ることもある。' },
+    { id: 'r_usd', type: 'fx', name: '米ドル', unit: '口', risk: 3, real: 'USD',
+      desc: '実際の米ドル。100 ドルを 1 口として売買する。価格は実際の記録（ECB の参考レート）。円安になると円で見た価値が上がり、円高になると下がる。' },
+    { id: 'r_eur', type: 'fx', name: 'ユーロ', unit: '口', risk: 3, real: 'EUR',
+      desc: '実際のユーロ。100 ユーロを 1 口として売買する。価格は実際の記録（ECB の参考レート）。円安になると円で見た価値が上がり、円高になると下がる。' },
+    { id: 'r_aud', type: 'fx', name: 'オーストラリアドル', unit: '口', risk: 3, real: 'AUD',
+      desc: '実際のオーストラリアドル。100 オーストラリアドルを 1 口として売買する。価格は実際の記録（ECB の参考レート）。円安になると円で見た価値が上がり、円高になると下がる。' }
   ];
 
   // ニュースのひな形。effects は「ふつうならこのくらい動く」という基準（対数の変化率）。
@@ -209,6 +216,15 @@
   ];
 
   var AUTO_REASON = { id: 'plan', label: '積立（毎月決まった数を買う）' };
+  var RECORDED_LESSON = {
+    id: 'recorded', title: '実際の記録を使うとき', lead: 'そのときに分かっていたことから考えよう。',
+    body: [
+      '為替は実際の記録です。会社と株価は架空です。',
+      '過去がそうだったからといって、これからも同じとはかぎりません。',
+      '結果を知っている時期をえらぶと、あとから見た知識で判断しやすくなります（あと知恵）。「そのときに分かっていたこと」で考えましょう。'
+    ]
+  };
+
   var LIFE_LESSONS = [
     { id: 'pay', title: '給料と手取り', lead: '使えるお金は、給料の手取りで考えよう。',
       body: [
@@ -261,7 +277,7 @@
 
   var api = {
     TYPES: TYPES, SECTORS: SECTORS, PRODUCTS: PRODUCTS, NEWS: NEWS,
-    AUTO_REASON: AUTO_REASON, LIFE_LESSONS: LIFE_LESSONS,
+    RECORDED_LESSON: RECORDED_LESSON, AUTO_REASON: AUTO_REASON, LIFE_LESSONS: LIFE_LESSONS,
     REASONS: REASONS, TUTORIAL: TUTORIAL, GLOSSARY: GLOSSARY,
     product: product, type: type
   };

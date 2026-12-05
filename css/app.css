@@ -223,6 +223,17 @@ textarea { width: 100%; border: 1px solid #b9c2d0; border-radius: 10px; padding:
 .choice input:focus-visible + span, .check input:focus-visible + span, .btn:focus-visible, .row:focus-visible, .nav button:focus-visible, .lesson-card:focus-visible { outline: 3px solid #7ea2f5; outline-offset: 2px; }
 .questions { display: grid; gap: 6px; padding-left: 1.2em; list-style: disc; }
 
+/* ---- 現実の市場と過去の再現 ---- */
+.badge-real { display: inline-block; border: 1px solid #1f3d8f; color: #1f3d8f; background: #fff; border-radius: 999px; padding: 1px 10px; font-size: 15px; font-weight: 700; }
+.badge-fiction { display: inline-block; border: 1px solid #9aa5b5; color: #3d4756; background: #fff; border-radius: 999px; padding: 1px 10px; font-size: 15px; }
+.source-note { border: 1px solid #b9c2d0; border-left: 6px solid #1f3d8f; border-radius: 10px; background: #fff; padding: 10px 14px; font-size: 16px; line-height: 1.7; }
+.csv-box { box-sizing: border-box; width: 100%; max-width: 100%; min-height: 9em; font-family: ui-monospace, monospace; font-size: 16px; border: 1px solid #9aa5b5; border-radius: 10px; padding: 10px; }
+.market-picker { display: grid; gap: 8px; }
+.replay-choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); }
+.market-picker .choice input:disabled + span { background: var(--bg); color: var(--sub); }
+.market-picker .choice input:disabled + span, .market-picker .choice small, .product-source { overflow-wrap: anywhere; }
+@media (max-width: 520px) { .clock-dated strong { white-space: normal; text-align: right; } }
+
 /* ---- 操作時の表示 ---- */
 .practice-wrap { grid-column: 1 / -1; }
 .app-notices:not(:empty) { display: grid; gap: 8px; padding: 8px 16px 0; }

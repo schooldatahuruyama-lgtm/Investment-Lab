@@ -63,7 +63,9 @@
     var next = JSON.parse(JSON.stringify(state));
     var month = ++next.month;
     var budget = next.life;
-    var interest = Math.round(budget.debt * C.DEBT_RATE / 12);
+    // 年利の百分率を使い、月割りした利子を整数演算で四捨五入する。
+    var annualPercent = BigInt(Math.round(C.DEBT_RATE * 100));
+    var interest = Number((BigInt(budget.debt) * annualPercent + 600n) / 1200n);
     budget.debt += interest;
     var pay = income(state, month, events);
     var living = style(budget.style).living;
@@ -82,11 +84,13 @@
       var price = marketLib.priceAt(market, id, month);
       var cost = price * order.qty;
       var holding = next.holdings[id] || { qty: 0, cost: 0 };
+      var limit = marketLib.product(id, next.market)?.custom ? config.CUSTOM_QTY_MAX : config.MAX_QTY;
       var reason;
-      if (budget.debt > 0) reason = 'debt';
+      if (next.trades.length >= config.TRADES_MAX) reason = 'trades';
+      else if (budget.debt > 0) reason = 'debt';
       else if (cost > next.cash) reason = 'cash';
-      else if (holding.qty + order.qty > config.MAX_QTY || holding.cost + cost > config.MAX_MONEY) reason = 'limit';
-      var bought = !reason && (!allowed || allowed.includes(id));
+      else if (holding.qty + order.qty > limit || holding.cost + cost > config.MAX_MONEY) reason = 'limit';
+      var bought = price > 0 && !reason && (!allowed || allowed.includes(id));
       if (bought) {
         next.cash -= cost;
         holding.qty += order.qty;
@@ -119,7 +123,7 @@
     var ids = new Set();
     var orders = [];
     for (var order of plan) {
-      if (!order || typeof order.productId !== 'string' || !data.product(order.productId) ||
+      if (!order || typeof order.productId !== 'string' || !marketLib.product(order.productId, state.market) ||
           !Number.isInteger(order.qty) || order.qty < 1 || order.qty > C.PLAN_QTY_MAX ||
           ids.has(order.productId)) return { ok: false, error: 'plan' };
       ids.add(order.productId);
@@ -151,15 +155,16 @@
     return event && C.EVENTS.find(function (item) { return item.id === event.id; });
   }
 
-  function planFailures(row) {
+  function planFailures(row, spec) {
     var messages = {
       cash: '現金が足りず、今月は買えませんでした',
       debt: '借り入れがあるため、積立はお休みしました',
-      limit: '持てる上限に達しているため、今月は買えませんでした'
+      limit: '持てる上限に達しているため、今月は買えませんでした',
+      trades: '取引の数が上限に達したため、買えませんでした'
     };
     return row ? row.plan.filter(function (item) { return !item.bought; }).map(function (item) {
       var message = Object.hasOwn(messages, item.reason) ? messages[item.reason] : '今月は積立で買えませんでした';
-      return data.product(item.productId).name + ' は、' + message;
+      return marketLib.product(item.productId, spec).name + ' は、' + message;
     }) : [];
   }
 
@@ -168,16 +173,26 @@
       var amounts = ledgerAmounts(row);
       return { month: row.month, net: amounts.net, bonus: row.bonus, living: row.living,
         event: eventDetails(row.event), eventAmount: row.event ? row.event.amount : 0,
-        plan: amounts.plan, planFailures: planFailures(row), cash: row.cash, debt: row.debt };
+        plan: amounts.plan, planFailures: planFailures(row, state.market), cash: row.cash, debt: row.debt };
     });
   }
 
-  function saleGain(state, market, order) {
+  function integerSaleGain(state, market, order) {
     var holding = state.holdings[order.productId];
     var price = marketLib.priceAt(market, order.productId, state.month);
     var heldQty = BigInt(holding.qty);
     var gain = (BigInt(price || 0) * heldQty - BigInt(holding.cost)) * BigInt(order.qty);
-    return Number(gain) / holding.qty;
+    return gain;
+  }
+
+  function saleGain(state, market, order) {
+    var holding = state.holdings[order.productId];
+    return Number(integerSaleGain(state, market, order)) / holding.qty;
+  }
+
+  function saleTax(state, market, order) {
+    var gain = integerSaleGain(state, market, order);
+    return gain > 0n ? Number(gain * BigInt(C.GAIN_TAX_PCT) / (100n * BigInt(state.holdings[order.productId].qty))) : 0;
   }
 
   function summary(state, market) {
@@ -220,7 +235,7 @@
   var api = {
     isLife: isLife, style: style, schedule: schedule, income: income, step: step,
     setPlan: setPlan, netWorth: netWorth, emergencyMonths: emergencyMonths, summary: summary, ledgerAmounts: ledgerAmounts,
-    eventDetails: eventDetails, planFailures: planFailures, ledgerHistory: ledgerHistory, saleGain: saleGain
+    eventDetails: eventDetails, planFailures: planFailures, ledgerHistory: ledgerHistory, saleGain: saleGain, saleTax: saleTax
   };
   if (node) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { life: api });

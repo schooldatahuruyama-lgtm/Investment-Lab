@@ -5,6 +5,7 @@
   var config = node ? require('./config.js') : root.InvestLab.config;
   var life = node ? require('./life.js') : root.InvestLab.life;
   var R = node ? require('./room.js') : root.InvestLab.room;
+  var dataset = node ? require('./dataset.js') : root.InvestLab.dataset;
   var MK = node ? require('./market.js') : root.InvestLab.market;
   var paths = R.paths;
   var currentKey = 'investlab.room.current.v1';
@@ -22,7 +23,7 @@
   }
 
   function sameRoomMeta(a, b) {
-    return ['owner', 'code', 'seed', 'months', 'cash', 'createdAt', 'mode'].every(function (field) {
+    return R.sameMarket(a.market, b.market) && ['owner', 'code', 'seed', 'months', 'cash', 'createdAt', 'mode'].every(function (field) {
       return a[field] === b[field];
     });
   }
@@ -281,9 +282,10 @@
     var pace = options.pace === undefined ? 'teacher' : options.pace;
     if (typeof options.name !== 'string' || !['teacher', 'student', 'auto'].includes(pace)) fail('invalid');
     if (options.mode !== undefined && !config.MODES.includes(options.mode)) fail('invalid');
+    if (!dataset.validateSpec(options.market, options.months).ok) fail('invalid');
     var products;
     if (options.products !== undefined) {
-      var ids = R.productIds({});
+      var ids = R.productIds({ market: options.market });
       if (!Array.isArray(options.products) || !options.products.length ||
           Array.from(options.products).some(function (id) { return !ids.includes(id); })) fail('invalid');
       var selected = new Set(options.products);
@@ -298,7 +300,7 @@
       if (await cloud.get(paths.meta(room))) continue;
       var meta = R.newMeta({
         owner: uid, name: options.name, code: code, seed: Math.floor(random() * 4294967296),
-        months: options.months, cash: options.cash, pace: pace, products: products, mode: options.mode,
+        months: options.months, cash: options.cash, pace: pace, products: products, mode: options.mode, market: options.market,
         now: now, keepUntil: keepUntil(options.keep, now)
       });
       if (R.validateMeta(meta).length) fail('invalid');
@@ -312,7 +314,7 @@
       } catch (error) {
         if (error.code !== 'permission') throw error;
         if (await cloud.get(paths.code(code))) continue;
-        if (meta.mode) error.message = 'ルームを作れませんでした。先生の権限と Firebase の決まりを確認してください。';
+        if (meta.mode || meta.market) error.message = 'ルームを作れませんでした。先生の権限と Firebase の決まりを確認してください。';
         throw error;
       }
     }

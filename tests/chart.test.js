@@ -25,6 +25,10 @@ test('点が 1 つでも有効な座標でパスを作る', () => {
 test('金額を目盛り用の短い文字列にする', () => {
   assert.equal(shortYen(1004000), '100.4万');
   assert.equal(shortYen(2500), '2,500');
+  assert.equal(shortYen(120000000000), '1,200億');
+  assert.equal(shortYen(1000000000000), '1兆');
+  assert.equal(shortYen(-1250000000000), '-1.25兆');
+  assert.deepEqual(tickLabels([1000000000000, 1000100000000]), ['1兆', '1.0001兆']);
 });
 
 test('目盛りの文字幅を半角とそれ以外に分けて見積もる', () => {

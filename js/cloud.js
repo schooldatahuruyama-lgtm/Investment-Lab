@@ -142,10 +142,10 @@
 
   function validMeta(value, old) {
     var required = ['owner', 'name', 'code', 'seed', 'months', 'cash', 'pace', 'month', 'createdAt', 'expiresAt'];
-    if (!fields(value, required, ['products', 'forced', 'closed', 'mode']) ||
+    if (!fields(value, required, ['products', 'forced', 'closed', 'mode', 'market']) ||
         room.validateMeta(output(value)).some(function (error) { return error !== 'forced'; })) return false;
     if (own(value, 'mode') && !['saving', 'life'].includes(value.mode)) return false;
-    if (old && (value.month < old.month || ['code', 'seed', 'months', 'cash', 'mode'].some(function (key) {
+    if (old && (!room.sameMarket(value.market, old.market) || value.month < old.month || ['code', 'seed', 'months', 'cash', 'mode'].some(function (key) {
       return value[key] !== old[key];
     }))) return false;
     if (!own(value, 'forced')) return true;
@@ -213,7 +213,7 @@
       case 'students':
         if (value === null) return owner;
         return seat === uid && fields(value, ['state', 'updatedAt'], []) &&
-          typeof value.state === 'string' && value.state.length <= 200000 && Number.isFinite(value.updatedAt);
+          typeof value.state === 'string' && value.state.length <= room.STATE_MAX && Number.isFinite(value.updatedAt);
       case 'summary':
         return value === null ? owner : seat === uid && validSummary(value);
       default: return false;

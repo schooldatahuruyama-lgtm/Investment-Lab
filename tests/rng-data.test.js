@@ -26,13 +26,18 @@ test('derive はラベルごとにちがう種を作る', () => {
   assert.strictEqual(rng.derive(1, 'a'), rng.derive(1, 'a'));
 });
 
-test('商品: id が重複せず、7 種類すべてに商品がある', () => {
+test('商品: id が重複せず、同梱する種類すべてに商品がある', () => {
   const ids = data.PRODUCTS.map(p => p.id);
   assert.strictEqual(new Set(ids).size, ids.length);
-  data.TYPES.forEach(t => assert.ok(data.PRODUCTS.some(p => p.type === t.id), t.id));
+  data.TYPES.filter(t => t.id !== 'custom').forEach(t => assert.ok(data.PRODUCTS.some(p => p.type === t.id), t.id));
   data.PRODUCTS.forEach(p => {
     assert.ok(data.type(p.type));
-    assert.ok(p.risk >= 1 && p.risk <= 5 && p.start > 0 && p.desc && p.unit);
+    assert.ok(p.risk >= 1 && p.risk <= 5 && p.desc && p.unit);
+    if (p.real) {
+      assert.equal(p.type, 'fx');
+      assert.equal(p.start, undefined);
+      assert.equal(p.mu, undefined);
+    } else assert.ok(p.start > 0);
     if (p.type === 'stock') assert.ok(data.SECTORS[p.sector] && p.business);
   });
   assert.strictEqual(data.PRODUCTS.filter(p => p.type === 'stock').length, 8);

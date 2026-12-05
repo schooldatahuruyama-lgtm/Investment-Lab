@@ -4,10 +4,11 @@
   var node = typeof module !== 'undefined' && module.exports;
   var config = node ? require('./config.js') : root.InvestLab.config;
   var data = node ? require('./data.js') : root.InvestLab.data;
+  var dataset = node ? require('./dataset.js') : root.InvestLab.dataset;
   var market = node ? require('./market.js') : root.InvestLab.market;
   var portfolio = node ? require('./portfolio.js') : root.InvestLab.portfolio;
   var store = node ? require('./store.js') : root.InvestLab.store;
-  var STATE_MAX = 200000;
+  var STATE_MAX = 3000000;
   var CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
   function secureRandom() {
@@ -73,6 +74,10 @@
       meta.month = options.month;
     }
     if (options.mode === 'saving' || options.mode === 'life') meta.mode = options.mode;
+    if (options.market && options.market.kind !== 'fiction' && dataset.validateSpec(options.market, meta.months).ok) {
+      meta.market = JSON.parse(JSON.stringify(options.market));
+      if (meta.market.custom && !meta.market.custom.length) delete meta.market.custom;
+    }
     if (options.products !== undefined) meta.products = options.products;
     return meta;
   }
@@ -91,10 +96,12 @@
     if (!Number.isInteger(meta.createdAt) || meta.createdAt < 0) errors.push('createdAt');
     if (!Number.isInteger(meta.expiresAt) || meta.expiresAt < 0) errors.push('expiresAt');
     if (meta.mode !== undefined && !config.MODES.includes(meta.mode)) errors.push('mode');
+    if (meta.market !== undefined && (!dataset.validateSpec(meta.market, meta.months).ok ||
+        !['real', 'replay'].includes(meta.market.kind))) errors.push('market');
     if (meta.closed !== undefined && typeof meta.closed !== 'boolean') errors.push('closed');
     if (meta.products !== undefined && (!meta.products || typeof meta.products !== 'object' ||
         Array.isArray(meta.products) || Object.keys(meta.products).some(function (id) {
-          return !data.product(id) || meta.products[id] !== true;
+          return !market.product(id, meta.market) || meta.products[id] !== true;
         }))) errors.push('products');
     if (meta.forced !== undefined && !validForced(meta.forced, meta.months)) errors.push('forced');
     return errors;
@@ -115,13 +122,22 @@
   }
 
   function marketOptions(meta) {
-    return { forced: market.normalizeForced(meta.forced, meta.months) };
+    return { forced: market.normalizeForced(meta.forced, meta.months), real: dataset.resolve(meta.market, meta.months) };
+  }
+
+  function sameMarket(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    var keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(function (key) {
+      return Object.hasOwn(b, key) && sameMarket(a[key], b[key]);
+    });
   }
 
   function newerMeta(current, stored) {
     if (!stored || ['code', 'seed', 'months', 'cash', 'mode'].some(function (field) {
       return current[field] !== stored[field];
-    }) || stored.month < current.month) return current;
+    }) || !sameMarket(current.market, stored.market) || stored.month < current.month) return current;
     if (stored.month > current.month) return stored;
     var before = marketOptions(current).forced;
     var after = marketOptions(stored).forced;
@@ -139,7 +155,7 @@
     var forced = marketOptions(meta).forced;
     var ids = forced[meta.month] || [];
     if (ids.indexOf(newsId) !== -1 || market.newsAt(currentMarket, meta.month).some(function (item) {
-      return item.id === newsId;
+      return !item.real && item.id === newsId;
     })) return { ok: false, reason: 'duplicate' };
     if (ids.length >= market.MAX_FORCED) return { ok: false, reason: 'full' };
     forced[meta.month] = ids.concat(newsId);
@@ -158,7 +174,7 @@
   function productIds(meta) {
     var products = meta.products;
     var all = !products || !Object.keys(products).length;
-    return data.PRODUCTS.filter(function (product) {
+    return market.products(meta.market).filter(function (product) {
       return all || products[product.id] === true;
     }).map(function (product) { return product.id; });
   }
@@ -186,8 +202,9 @@
     if (!record || typeof record.state !== 'string') return { broken: true };
     try {
       var state = JSON.parse(record.state);
-      if (!store.validate(state).length && state.seed === meta.seed && state.months === meta.months &&
-          (state.mode || 'invest') === (meta.mode || 'invest') && state.startCash === meta.cash && state.month <= meta.months) return { state: state };
+      if (!store.validate(state, { allowLegacyTrades: true }).length && state.seed === meta.seed && state.months === meta.months &&
+          (state.mode || 'invest') === (meta.mode || 'invest') && state.startCash === meta.cash &&
+          sameMarket(state.market, meta.market) && state.month <= meta.months) return { state: state };
     } catch (error) {
       return { broken: true };
     }
@@ -222,12 +239,12 @@
     CODE_CHARS: CODE_CHARS, secureRandom: secureRandom, normalizeCode: normalizeCode, parseSeatNo: parseSeatNo,
     makeCode: function (random) { return randomText(CODE_CHARS, 6, random); },
     makeRoomId: function (random) { return randomText('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 20, random); },
-    marketOptions: marketOptions, newerMeta: newerMeta, addForced: addForced, catchUp: catchUp, canAdvance: canAdvance,
+    sameMarket: sameMarket, marketOptions: marketOptions, newerMeta: newerMeta, addForced: addForced, catchUp: catchUp, canAdvance: canAdvance,
     allowed: function (meta, productId) { return productIds(meta).indexOf(productId) !== -1; },
     newMeta: newMeta, validateMeta: validateMeta, productIds: productIds, advance: advance, paths: paths, unpackState: unpackState,
     newState: function (meta, options) {
       return portfolio.newGame({ seed: meta.seed, months: meta.months, cash: meta.cash,
-        mode: meta.mode, style: options && options.style });
+        mode: meta.mode, market: meta.market, style: options && options.style });
     },
     packState: function (state, now) { return { state: JSON.stringify(state), updatedAt: now }; },
     summarize: summarize, newer: newer, choose: choose,

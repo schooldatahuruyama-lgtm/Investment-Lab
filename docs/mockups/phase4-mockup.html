@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Investment Lab モックアップ（Phase 4）</title>
+<link rel="stylesheet" href="../../css/fonts.css">
+<link rel="stylesheet" href="../../css/app.css">
+<style>
+  /* モックアップだけの部品（本番には入れない） */
+  body { background: #f3f5f8; }
+  .mock-note { background: #2b2f3a; color: #fff; padding: 10px 16px; font-size: 15px; line-height: 1.6; }
+  .mock-h { max-width: 1180px; margin: 28px auto 8px; padding: 0 16px; font-size: 18px; color: #3d4756; }
+  .mock-wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px 8px; display: grid; gap: 16px; }
+
+  /* ---- Phase 4 で css/app.css に足す部品 ---- */
+  .badge-real { display: inline-block; border: 1px solid #1f3d8f; color: #1f3d8f; background: #fff; border-radius: 999px; padding: 1px 10px; font-size: 15px; font-weight: 700; }
+  .badge-fiction { display: inline-block; border: 1px solid #9aa5b5; color: #3d4756; background: #fff; border-radius: 999px; padding: 1px 10px; font-size: 15px; }
+  .source-note { border: 1px solid #b9c2d0; border-left: 6px solid #1f3d8f; border-radius: 10px; background: #fff; padding: 10px 14px; font-size: 16px; line-height: 1.7; }
+  .csv-box { width: 100%; min-height: 9em; font-family: ui-monospace, monospace; font-size: 16px; border: 1px solid #9aa5b5; border-radius: 10px; padding: 10px; }
+</style>
+</head>
+<body>
+<div class="mock-note">
+  Phase 4（現実市場との連動）のモックアップです。数字は見本です。<br>
+  ① 市場をえらぶ　② ホームとニュース（年月・印・注意書き）　③ 実際の通貨の商品　④ 先生: ルームを作る（市場と、自分で用意した価格）
+</div>
+
+<h2 class="mock-h">① はじめの画面 ―「市場」のえらび方を足す</h2>
+<div class="mock-wrap"><section class="card" style="display:grid;gap:16px">
+  <div><span class="field-label">市場</span>
+    <div class="choices">
+      <label class="choice"><input type="radio" name="k"><span>架空の市場<small>すべて架空</small></span></label>
+      <label class="choice"><input type="radio" name="k"><span>現実の市場<small>最近の為替の記録</small></span></label>
+      <label class="choice"><input type="radio" name="k" checked><span>過去の再現<small>時期をえらぶ</small></span></label>
+    </div></div>
+  <div><span class="field-label">再現する時期</span>
+    <div class="choices">
+      <label class="choice"><input type="radio" name="e" checked><span>2008年1月から<small>世界的な金融危機のころ</small></span></label>
+      <label class="choice"><input type="radio" name="e"><span>2011年1月から<small>東日本大震災のころ</small></span></label>
+      <label class="choice"><input type="radio" name="e"><span>2012年10月から<small>大きな金融緩和と円安のころ</small></span></label>
+      <label class="choice"><input type="radio" name="e"><span>2020年1月から<small>感染症の世界的な流行のころ</small></span></label>
+      <label class="choice"><input type="radio" name="e"><span>2021年7月から<small>急な円安のころ</small></span></label>
+    </div></div>
+  <div class="source-note">為替（米ドル・ユーロ・オーストラリアドル）は<strong>実際の記録</strong>です（ヨーロッパ中央銀行の参考レート。2026年11月まで）。<br>会社と株価は<strong>架空</strong>です。特定の商品をすすめるものではありません。</div>
+</section></div>
+
+<h2 class="mock-h">② ホームとニュース ― 年月と印を足す</h2>
+<div class="mock-wrap">
+  <section class="card"><h2>今月のニュース<small>9か月目・2008年9月</small></h2>
+    <div style="display:grid;gap:14px">
+      <div><span class="badge-real">実際のできごと</span> <span class="hint">2008年9月</span>
+        <div style="font-weight:700;font-size:20px">米国の大手証券会社リーマン・ブラザーズが経営破綻</div>
+        <div>世界的な金融危機が広がりました（リーマン・ショック）。</div></div>
+      <div><span class="badge-real">実際の記録から</span> <span class="hint">2008年9月</span>
+        <div style="font-weight:700;font-size:20px">円高が進む（1 か月で 約 4.3%）</div>
+        <div>1 ドル 109.9円 から 105.2円 になりました。</div></div>
+      <div><span class="badge-fiction">架空</span> <span class="hint">企業</span>
+        <div style="font-weight:700;font-size:20px">ミライ電機の新商品が大ヒット</div>
+        <div>発売から 1 か月で、予想の 2 倍が売れました。</div></div>
+    </div>
+  </section>
+  <div class="source-note">為替は実際の記録（ヨーロッパ中央銀行の参考レート）です。会社と株価は架空です。特定の商品をすすめるものではありません。</div>
+</div>
+
+<h2 class="mock-h">③ 商品の画面 ― 実際の通貨</h2>
+<div class="mock-wrap"><section class="card" style="display:grid;gap:8px;max-width:640px">
+  <div class="hint">外貨 <span class="badge-real">実際の記録</span></div>
+  <h2 style="font-size:26px">米ドル</h2>
+  <div class="stat-value num" style="font-size:34px">10,520円<small style="font-size:18px"> / 1 口（100 ドル）</small></div>
+  <p class="hint">2008年9月の値（月の最後の営業日）。出どころ: ヨーロッパ中央銀行の参考レート。</p>
+</section></div>
+
+<h2 class="mock-h">④ 先生: ルームを作る ―「市場」と「自分で用意した価格」を足す</h2>
+<div class="mock-wrap"><section class="card" style="display:grid;gap:16px">
+  <p class="hint">（「市場」と「再現する時期」のえらび方は ① と同じです）</p>
+  <div><span class="field-label">自分で用意した価格を足す（なくてもよい）</span>
+    <p class="hint">月ごとの価格の表を、はり付けます。1 行目は「年月, 商品名…」（5 つまで）。2007年1月 から 2011年1月 までの、すべての月が必要です。</p>
+    <textarea class="csv-box" aria-label="価格の表">年月,指数A,指数B
+2007-01,1250.5,820
+2007-02,1262.0,815
+…</textarea>
+    <div class="btn-row" style="margin-top:8px"><button class="btn" type="button">たしかめる</button></div>
+    <p class="hint">2 つの商品・49 か月分を読みとりました。</p>
+    <p class="hint">はり付けた価格の出どころと、使ってよいかどうかは、先生がたしかめてください。商品名は生徒の画面にそのまま出ます。</p>
+  </div>
+  <button class="btn btn-primary btn-big" type="button">ルームを作る</button>
+</section></div>
+</body>
+</html>

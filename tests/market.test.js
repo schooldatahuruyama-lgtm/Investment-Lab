@@ -14,7 +14,7 @@ test('同じ種なら完全に同じ。種がちがえばちがう', () => {
 test('期間 12・36・60 で長さが合い、開始の価格がそろう', () => {
   config.PERIODS.forEach(months => {
     const m = market.generateMarket(5, months);
-    data.PRODUCTS.forEach(p => {
+    market.products().forEach(p => {
       assert.strictEqual(m.prices[p.id].length, config.HISTORY + months + 1);
       assert.strictEqual(market.priceAt(m, p.id, 0), p.start);
     });
@@ -25,7 +25,7 @@ test('期間 12・36・60 で長さが合い、開始の価格がそろう', () 
 test('100 個の種で 60 か月: 価格はすべて整数で下限以上、預金は下がらない', () => {
   for (let seed = 1; seed <= 100; seed++) {
     const m = market.generateMarket(seed * 7919, 60);
-    data.PRODUCTS.forEach(p => {
+    market.products().forEach(p => {
       m.prices[p.id].forEach((v, i) => {
         assert.ok(Number.isInteger(v) && v >= config.PRICE_FLOOR, p.id + ' ' + v);
         if (p.type === 'deposit' && i > 0) assert.ok(v >= m.prices[p.id][i - 1]);
@@ -46,9 +46,9 @@ test('ゆれの大きさ: 暗号資産 > 株 > 投資信託 > 債券', () => {
   const sum = {};
   for (let seed = 1; seed <= 60; seed++) {
     const m = market.generateMarket(seed * 104729, 60);
-    data.PRODUCTS.forEach(p => { sum[p.id] = (sum[p.id] || 0) + vol(m.prices[p.id]); });
+    market.products().forEach(p => { sum[p.id] = (sum[p.id] || 0) + vol(m.prices[p.id]); });
   }
-  const stocks = data.PRODUCTS.filter(p => p.type === 'stock');
+  const stocks = market.products().filter(p => p.type === 'stock');
   const stockAvg = stocks.reduce((a, p) => a + sum[p.id], 0) / stocks.length;
   assert.ok(sum.c_picoin > stockAvg * 1.5);
   stocks.forEach(p => assert.ok(sum[p.id] > sum.f_japan, p.id));
@@ -64,7 +64,7 @@ test('ニュースの向きと値動き: 同じ向きが多いが、必ずでは
     m.debug.forEach((evs, i) => {
       if (i >= m.debug.length - 1 || evs.length !== 1) return; // 1 本だけの月で見る
       const ev = evs[0];
-      data.PRODUCTS.forEach(p => {
+      market.products().forEach(p => {
         const base = market.baseEffect(ev.tpl, p, ev.targetId);
         if (Math.abs(base) < 0.05) return;
         const move = m.prices[p.id][i + 1] - m.prices[p.id][i];

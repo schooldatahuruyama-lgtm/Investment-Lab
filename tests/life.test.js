@@ -196,11 +196,17 @@ test('売却税は取得代金の按分を丸めず、大きな金額にも対�
     assert.deepEqual(after.holdings[stock], qty === 3 ? undefined : { qty: 2, cost: 200001 });
   }
   state.cash = 0;
-  state.holdings[stock] = { qty: 1000000, cost: config.MAX_MONEY - 1000001 };
-  const after = portfolio.sell(state, { history: 0, prices: { [stock]: [1000000] } },
-    order(stock, 999999)).state;
-  assert.equal(after.trades.at(-1).tax, 199999);
-  assert.deepEqual(after.holdings[stock], { qty: 1, cost: 999999 });
+  const heldQty = 1000000;
+  const soldQty = heldQty - 1;
+  const price = Math.floor(config.MAX_MONEY / heldQty);
+  const cost = price * heldQty - 1000001;
+  state.holdings[stock] = { qty: heldQty, cost };
+  const sale = portfolio.sell(state, { history: 0, prices: { [stock]: [price] } }, order(stock, soldQty));
+  assert.ok(sale.ok);
+  const gain = BigInt(soldQty) * BigInt(price * heldQty - cost);
+  const tax = Number(gain * BigInt(config.LIFE.GAIN_TAX_PCT) / (100n * BigInt(heldQty)));
+  assert.equal(sale.state.trades.at(-1).tax, tax);
+  assert.deepEqual(sale.state.holdings[stock], { qty: 1, cost: price - 1 });
 });
 
 test('計画は数量上限・実在商品・重複・件数を確認し、空配列でやめられる', () => {
@@ -516,4 +522,27 @@ test('まとめのふり返りは手で行った取引だけを数える', () =>
   assert.equal(app.reflectionSummary(auto).count, '—（手で行った取引はありません）');
   const manual = { reflection: '予想とくらべた' };
   assert.deepEqual(app.reflectionSummary([...auto, manual]), { written: [manual], count: '1 / 1' });
+});
+
+test('同じ月の積立で取引上限に達すると残りを見送り、翌月も進める', () => {
+  const s = plan(game(), item(deposit, 1), item(stock, 1));
+  s.trades = Array.from({ length: config.TRADES_MAX - 1 }, (_, i) => ({
+    no: i + 1, month: 0, side: 'buy', productId: deposit, qty: 1, price: 1000,
+    reasons: [data.REASONS[0].id], note: '', reflection: ''
+  }));
+  const next = life.step(s, prices);
+  assert.equal(next.month, 1);
+  assert.equal(next.trades.length, config.TRADES_MAX);
+  assert.equal(next.life.ledger[0].plan[0].bought, true);
+  assert.deepEqual(next.life.ledger[0].plan[1], {
+    productId: stock, qty: 1, price: 1400, bought: false, reason: 'trades'
+  });
+  assert.deepEqual(life.planFailures(next.life.ledger[0]), [
+    market.product(stock).name + ' は、取引の数が上限に達したため、買えませんでした'
+  ]);
+  const after = life.step(next, prices);
+  assert.equal(after.month, 2);
+  assert.equal(after.trades.length, config.TRADES_MAX);
+  assert.deepEqual(after.life.ledger[1].plan.map(item => item.reason), ['trades', 'trades']);
+  assert.deepEqual(store.validate(after), []);
 });

@@ -58,10 +58,10 @@
     return months;
   }
 
-  function warnings(valuation) {
+  function warnings(valuation, spec) {
     var texts = [];
     if (valuation.maxShare > C.CONCENTRATION_WARN) {
-      texts.push('資産の ' + Math.round(valuation.maxShare * 100) + '% が「' + D.product(valuation.maxProductId).name + '」に集まっています。1 つが下がると、全体が大きく下がります。');
+      texts.push('資産の ' + Math.round(valuation.maxShare * 100) + '% が「' + MK.product(valuation.maxProductId, spec).name + '」に集まっています。1 つが下がると、全体が大きく下がります。');
     }
     if (valuation.cashShare < 0.05) {
       texts.push('現金がほとんどありません。本当のくらしでは、急に必要になるお金を残しておくことが大切です。');
@@ -188,8 +188,14 @@
       : '授業から出ますか？記録は残り、同じコードと番号でもどれます。';
   }
 
-  function marketProducts(meta) {
-    return D.PRODUCTS.filter(function (p) { return !meta || R.allowed(meta, p.id); });
+  function marketProducts(meta, spec) {
+    return MK.products(meta ? meta.market : spec).filter(function (p) { return !meta || R.allowed(meta, p.id); });
+  }
+
+  function newsMark(spec, news) {
+    if (!spec || !spec.start) return null;
+    if (news.real === 'event') return '実際のできごと';
+    return news.real === 'data' ? '実際の記録から' : '架空';
   }
 
   function setupMode(mode) {
@@ -367,7 +373,7 @@
   function buildMarket() {
     market = classroom
       ? MK.generateMarket(classroom.meta.seed, classroom.meta.months, R.marketOptions(classroom.meta))
-      : MK.generateMarket(game.seed, game.months);
+      : MK.generateMarket(game.seed, game.months, MK.optionsFor(game));
   }
 
   function resetNews() { ui.newsFrom = game ? Math.max(0, game.month - 5) : 0; }
@@ -375,7 +381,9 @@
   function lostSeat() {
     return !!sync && (syncStatus === 'checking' || syncStatus === 'lost' || syncStatus === 'left' || syncStatus === 'closed');
   }
-  function canBuy(id) { return !classroom || R.allowed(classroom.meta, id); }
+  function canBuy(id) {
+    return classroom ? R.allowed(classroom.meta, id) : !!MK.product(id, game.market);
+  }
 
   function marketWaiting() { return classroom && marketBehind(game, classroom.meta); }
 
@@ -478,7 +486,7 @@
   }
 
   function announceTeacherAdvance(closedDialog, before) {
-    var message = '先生が月を進めました。' + game.month + 'か月目です。';
+    var message = '先生が月を進めました。' + gameMonth(game.month) + 'です。';
     if (closedDialog) message += '月が進んだので、売買の画面を閉じました。';
     toast([message].concat(lifeAdvanceMessages(before, game)).join(' '));
   }
@@ -683,7 +691,7 @@
     ]);
   }
   function assetPoints() {
-    return game.assetHistory.map(function (v, m) { return { label: monthLabel(m), value: v }; });
+    return game.assetHistory.map(function (v, m) { return { label: gameMonth(m), value: v }; });
   }
   function assetChart(el) {
     CH.renderLine(el, {
@@ -708,14 +716,31 @@
   function card(title, small, kids) {
     return h('section', { class: 'card' }, [title ? h('h2', {}, [title, small ? h('small', { text: small }) : null]) : null].concat(kids));
   }
+  function gameMonth(month) { return F.datedMonth(month, game.market); }
+
+  function sourceNote() {
+    return game.market && game.market.start ? h('p', { class: 'source-note', text: F.marketSource(game.market) }) : null;
+  }
+
+  function productBadge(product) {
+    return product.real ? h('span', { class: 'badge-real', text: '実際の記録' }) : null;
+  }
+
+  function productSource(product) {
+    if (product.custom) return '先生が用意した価格の記録です。';
+    if (product.real) return F.calendarMonth(game.market, game.month) + 'の値（月の最後の営業日）。出どころ: ヨーロッパ中央銀行の参考レート。';
+  }
+
   function newsItem(n) {
     var tags = [];
     if (n.tags.market) tags.push('市場全体');
     n.tags.sectors.forEach(function (s) { tags.push(D.SECTORS[s]); });
     n.tags.types.forEach(function (t) { tags.push(D.type(t).name); });
-    if (n.tags.productId) tags.push(D.product(n.tags.productId).name);
+    if (n.tags.productId) tags.push(MK.product(n.tags.productId, game.market).name);
+    var mark = newsMark(game.market, n);
     return h('article', { class: 'news-item' }, [
-      h('div', { class: 'news-meta' }, [h('span', { class: 'chip', text: n.category }), h('span', { text: monthLabel(n.month) })]),
+      h('div', { class: 'news-meta' }, [n.real ? null : h('span', { class: 'chip', text: n.category }), mark ? h('span', { class: n.real ? 'badge-real' : 'badge-fiction', text: mark }) : null,
+        h('span', { text: n.ym ? L.dataset.ymLabel(n.ym) : gameMonth(n.month) })]),
       h('h3', { class: 'news-title', text: n.title }),
       h('p', { text: n.body }),
       h('div', { class: 'news-tags', text: '関係しそうな分野：' + tags.join('・') })
@@ -750,10 +775,10 @@
       var total = index === rows.length - 1;
       return ledgerRow(row[0], row[1], row[2], total, total);
     });
-    var skipped = LIFE.planFailures(game.life.ledger[game.month - 1]);
+    var skipped = LIFE.planFailures(game.life.ledger[game.month - 1], game.market);
     return [
       h('div', { class: 'grid-2' }, [
-        card('今月の家計', game.month ? monthLabel(game.month) : null, rows.length ? [
+        card('今月の家計', game.month || (game.market && game.market.start) ? gameMonth(game.month) : null, rows.length ? [
           h('div', { class: 'ledger' }, rowsView),
           skipped.length ? h('div', {}, skipped.map(function (message) { return h('p', { class: 'hint', text: message }); })) : null
         ] : [h('p', { class: 'hint', text: '月を進めると、給料が入り、生活費が出ていきます。' })]),
@@ -765,7 +790,7 @@
           h('p', { class: 'hint', text: '病気や失業にそなえて、すぐ使えるお金を生活費の 3 か月分ほど持っておくと安心、と言われます。' }),
           h('h2', { style: 'margin-top:8px' }, ['積立', h('small', { text: '毎月、決まった数を買う' })]),
           plan.length ? h('div', { class: 'ledger' }, plan.map(function (item) {
-            var p = D.product(item.productId);
+            var p = MK.product(item.productId, game.market);
             return h('div', { class: 'ledger-row' }, [h('span', { text: p.name }),
               h('span', { class: 'num', text: '毎月 ' + item.qty + ' ' + p.unit })]);
           })) : null,
@@ -787,7 +812,7 @@
         h('thead', {}, [h('tr', {}, headings.map(function (label) { return h('th', { scope: 'col', text: label }); }))]),
         h('tbody', {}, LIFE.ledgerHistory(state).map(function (row) {
           return h('tr', {}, [
-            h('td', { text: monthLabel(row.month) }),
+            h('td', { text: gameMonth(row.month) }),
             h('td', { class: 'num' }, [yen(row.net), row.bonus ? h('br') : null,
               row.bonus ? h('span', { class: 'ledger-sub', text: 'ボーナスをふくむ' }) : null]),
             h('td', { class: 'num', text: yen(row.living) }),
@@ -906,8 +931,8 @@
         ])
       ]),
       household ? householdCards() : [],
-      warnings(val).map(function (message) { return h('p', { class: 'notice', text: message }); }),
-      card('今月のニュース', monthLabel(game.month), currentNewsNotice().concat(news.length ? news.map(newsItem) : [h('p', { class: 'empty', text: '今月は大きなニュースはありません。' })])),
+      warnings(val, game.market).map(function (message) { return h('p', { class: 'notice', text: message }); }),
+      card('今月のニュース', gameMonth(game.month), currentNewsNotice().concat(news.length ? news.map(newsItem) : [h('p', { class: 'empty', text: '今月は大きなニュースはありません。' })])),
       card('資産の推移', null, [
         chartBox(assetChart),
         dataTable(household ? '純資産' : '総資産', assetPoints(), yen)
@@ -917,7 +942,7 @@
       ]),
       card('持っている商品', null, val.items.length ? [
         h('div', { class: 'rows' }, val.items.map(function (it) {
-          var p = D.product(it.productId);
+          var p = MK.product(it.productId, game.market);
           return h('button', { class: 'row', click: function () { openProduct(p.id); } }, [
             h('div', {}, [
               h('div', { class: 'row-name', text: p.name }),
@@ -931,6 +956,7 @@
         })),
         h('p', { class: 'hint', style: 'margin-top:8px', text: '下の段は、買ったときとくらべた増減です。' })
       ] : [h('p', { class: 'empty', text: 'まだ何も持っていません。「マーケット」で商品を見てみよう。' })]),
+      sourceNote(),
       h('div', {}, [recordAction('btn btn-ghost')])
     ].flat();
   }
@@ -952,7 +978,7 @@
       resetNews();
       show(false);
       focusAdvanceControl();
-      toast([game.month + 'か月目になりました'].concat(lifeAdvanceMessages(before, game)).join(' '));
+      toast([gameMonth(game.month) + 'になりました'].concat(lifeAdvanceMessages(before, game)).join(' '));
     });
   }
 
@@ -964,13 +990,16 @@
 
   function marketView() {
     var out = [h('h1', { class: 'page-title', text: 'マーケット' }), h('p', { class: 'lead', text: '商品をえらぶと、説明とグラフが見られます。▲▼ は前の月からの変化です。' })];
-    var products = marketProducts(classroom && classroom.meta);
+    var products = marketProducts(classroom && classroom.meta, game.market);
     D.TYPES.forEach(function (t) {
       var rows = products.filter(function (p) { return p.type === t.id; }).map(function (p) {
         var now = MK.priceAt(market, p.id, game.month);
+        var source = productSource(p);
         return h('button', { class: 'row', click: function () { openProduct(p.id); } }, [
           h('div', {}, [
             h('div', { class: 'row-name', text: p.name }),
+            productBadge(p),
+            source ? h('div', { class: 'row-sub product-source', text: source }) : null,
             p.sector ? h('div', { class: 'row-sub', text: D.SECTORS[p.sector] }) : null
           ]),
           h('div', { class: 'row-right' }, [
@@ -986,11 +1015,13 @@
         h('div', { class: 'rows' }, rows)
       ]));
     });
+    var note = sourceNote();
+    if (note) out.push(note);
     return out;
   }
 
   function detail() {
-    var p = D.product(ui.productId);
+    var p = MK.product(ui.productId, game.market);
     var t = D.type(p.type);
     var now = MK.priceAt(market, p.id, game.month);
     var hold = val.items.filter(function (it) { return it.productId === p.id; })[0];
@@ -1004,7 +1035,7 @@
     if (p.type === 'deposit') {
       description += ' 今の金利は年 ' + (market.rates[game.month + market.history] * 100).toFixed(2) + '% です。';
     }
-    var news = MK.newsFor(market, p.id, game.month).slice(0, 5);
+    var news = MK.newsFor(market, p.id, game.month, game.market).slice(0, 5);
     return [
       h('div', {}, [button('btn btn-ghost', '‹ マーケットにもどる', function () { navigate('market'); })]),
       h('section', { class: 'card' }, [
@@ -1012,11 +1043,13 @@
           h('div', {}, [
             h('div', { class: 'row-sub', text: t.name + (p.sector ? '・' + D.SECTORS[p.sector] : '') }),
             h('h1', { class: 'page-title', text: p.name }),
+            productBadge(p),
             h('div', {}, [h('span', { class: 'detail-price num', text: price(p, now) }), h('span', { class: 'row-sub', text: ' / 1' + p.unit + '　前の月から ' }), chg(MK.changePct(market, p.id, game.month - 1, game.month))])
           ]),
           h('div', { class: 'btn-row' }, [canBuy(p.id) ? classroomAction('btn btn-buy btn-big', '買う', function (e) { trade('buy', p, e.currentTarget); }, game.finished || marketWaiting()) : null,
             classroomAction('btn btn-sell btn-big', '売る', function (e) { trade('sell', p, e.currentTarget); }, game.finished || !hold || marketWaiting())])
         ]),
+        p.real ? h('p', { class: 'hint', text: productSource(p) }) : null,
         hold ? h('p', { style: 'margin-top:12px;border-top:1px solid var(--line);padding-top:12px' }, ['持っている数 ' + hold.qty + p.unit + '　平均の買値 ' + price(p, hold.avgCost) + '　増減 ' + signYen(hold.pnl) + ' ', chg(hold.pnlPct)]) : null
       ]),
       LIFE.isLife(game) && canBuy(p.id) ? planEditor(p, now) : null,
@@ -1025,7 +1058,9 @@
           CH.renderLine(el, { label: p.name + 'の価格', color: t.color, startIndex: C.HISTORY, marks: tradeMarks(game, p.id),
             points: points, format: display });
         }),
-        dataTable('価格', points, display)
+        dataTable('価格', game.market && game.market.start ? points.map(function (point, index) {
+          return { label: gameMonth(index - C.HISTORY), value: point.value };
+        }) : points, display)
       ]),
       h('div', { class: stock ? 'grid-2' : null }, [
         card(stock ? 'どんな会社？' : 'どんな商品？', null, [
@@ -1038,7 +1073,7 @@
         stock ? card('業績', '3 か月ごとに発表', [
           h('div', { class: 'earnings-table' }, [
             table(['発表', '売上（前の年とくらべて）', 'ようす'], reports.map(function (r) {
-              return [monthLabel(r.month), F.signPct(r.growthPct), r.label];
+              return [gameMonth(r.month), F.signPct(r.growthPct), r.label];
             }))
           ]),
           h('p', { class: 'row-sub', style: 'margin-top:8px', text: '業績が良くても、株価が上がるとはかぎりません。' })
@@ -1057,7 +1092,7 @@
     var out = [h('h1', { class: 'page-title', text: 'ニュース' }), h('p', { class: 'lead', text: 'ニュースを読んで、どの商品に関係しそうか考えてみよう。ニュースのとおりに価格が動くとはかぎりません。' })];
     newsMonths(game, ui.newsFrom).forEach(function (m) {
       var list = MK.newsAt(market, m);
-      out.push(h('div', { class: 'month-head', text: monthLabel(m) + (m === game.month ? '（今月）' : '') }));
+      out.push(h('div', { class: 'month-head', text: gameMonth(m) + (m === game.month ? '（今月）' : '') }));
       var items = list.length ? list.map(newsItem) : [h('p', { class: 'row-sub', text: '大きなニュースはありませんでした。' })];
       out.push(h('section', { class: 'card' }, m === game.month ? currentNewsNotice().concat(items) : items));
     });
@@ -1077,7 +1112,7 @@
     if (LIFE.isLife(game)) out.push(ledgerHistory(game));
     if (!game.trades.length) out.push(h('p', { class: 'empty', text: 'まだ取引がありません。売買をすると、理由と結果がここに残ります。' }));
     game.trades.slice().reverse().forEach(function (t) {
-      var p = D.product(t.productId);
+      var p = MK.product(t.productId, game.market);
       var o = PF.tradeOutcome(game, market, t);
       var reflectionId = 'reflection-' + t.no;
       var reasonText = autoReason(t);
@@ -1088,7 +1123,7 @@
         h('div', { class: 'trade-head' }, [
           h('span', { class: 'side ' + t.side, text: t.side === 'buy' ? '買った' : '売った' }),
           h('span', { class: 'trade-what', text: p.name }),
-          h('span', { class: 'row-sub num', text: monthLabel(t.month) + '　' + t.qty.toLocaleString('ja-JP') + p.unit + ' × ' + price(p, t.price) + ' = ' + yen(amount) })
+          h('span', { class: 'row-sub num', text: gameMonth(t.month) + '　' + t.qty.toLocaleString('ja-JP') + p.unit + ' × ' + price(p, t.price) + ' = ' + yen(amount) })
         ]),
         reasonText ? h('p', { class: 'row-sub', text: reasonText }) : h('div', {}, [h('div', { class: 'stat-label', text: 'そのときの理由' }), h('div', { class: 'chips', style: 'margin:4px 0' }, t.reasons.map(function (id) {
           var reason = D.REASONS.find(function (r) { return r.id === id; });
@@ -1120,7 +1155,10 @@
     return out;
   }
 
-  function lessons() { return LIFE.isLife(game) ? D.TUTORIAL.concat(D.LIFE_LESSONS) : D.TUTORIAL; }
+  function lessons() {
+    var list = LIFE.isLife(game) ? D.TUTORIAL.concat(D.LIFE_LESSONS) : D.TUTORIAL;
+    return game.market && game.market.start ? list.concat(D.RECORDED_LESSON) : list;
+  }
 
   function learn() {
     return [
@@ -1168,6 +1206,8 @@
     var written = reflections.written;
     return [
       h('h1', { class: 'page-title', text: 'まとめ' }),
+      game.market && game.market.start ? h('p', { class: 'hint', text: F.marketName(game.market) + '・' + gameMonth(game.month) }) : null,
+      sourceNote(),
       h('p', { class: 'lead', text: game.months + ' か月のシミュレーションが終わりました。大切なのは金額の大きさではなく、どう考えて、何を学んだかです。' }),
       h('section', { class: 'card' }, [
         h('h2', { text: 'あなたの取り組み' }),
@@ -1196,7 +1236,7 @@
       ].map(function (q) { return h('li', { text: q }); }))]),
       written.length ? card('書いたふり返り', null, written.slice().reverse().map(function (t) {
         return h('div', { class: 'trade' }, [
-          h('div', { class: 'row-sub', text: D.product(t.productId).name + '　' + monthLabel(t.month) }),
+          h('div', { class: 'row-sub', text: MK.product(t.productId, game.market).name + '　' + gameMonth(t.month) }),
           h('p', { class: 'quote', text: t.reflection })
         ]);
       })) : null,
@@ -1233,6 +1273,7 @@
     var no = h('input', { class: 'input input-no num', inputmode: 'numeric', autocomplete: 'off', disabled: locked });
     var submit = h('button', { class: 'btn btn-primary btn-big', type: 'submit', text: '参加する', disabled: locked });
     var errorBox = h('p', { class: 'error', role: 'alert', text: joinError, hidden: !joinError });
+    var joining = false;
     function showError(message) {
       joinError = errorBox.textContent = message;
       errorBox.hidden = !message;
@@ -1274,6 +1315,7 @@
         return;
       }
       showError('');
+      joining = true;
       code.disabled = no.disabled = submit.disabled = soloButton.disabled = true;
       var start = joinForm.parentElement.querySelector('[data-solo-start]');
       if (start) start.disabled = true;
@@ -1286,8 +1328,9 @@
       } catch (error) {
         showError(joinMessage(error.code));
       }
+      joining = false;
       code.disabled = no.disabled = submit.disabled = soloButton.disabled = false;
-      if (start) start.disabled = !canStart(broken, clearFailed);
+      if (start) start.disabled = picker.read() === null || !canStart(broken, clearFailed);
       if (result === null) no.focus();
     });
 
@@ -1301,12 +1344,35 @@
       soloChoices.hidden = false;
       soloChoices.querySelector('input[name="mode"]:checked').focus();
     }, resumeFailed);
-    var startButton = button('btn btn-primary btn-big', 'はじめる', function () {
-      var months = Number(document.querySelector('input[name="period"]:checked').value);
+    function soloMonths() { return Number(periodChoices.querySelector('input:checked').value); }
+    var intro = h('p', { class: 'notice' });
+    var introText = 'これは学習用のシミュレーションです。本物のお金は使いません。';
+    var fictionIntro = '出てくる会社や商品は、すべて架空のものです。';
+    intro.textContent = introText + fictionIntro;
+    var picker = F.marketPicker(h, soloMonths, function (spec) {
+      intro.textContent = introText + (spec === undefined ? fictionIntro : '');
+      startButton.disabled = joining || spec === null || !canStart(broken, clearFailed);
+    });
+    var startStatus = h('div', { role: 'status' });
+    var startButton = button('btn btn-primary btn-big', 'はじめる', async function () {
+      var spec = picker.read();
+      if (startButton.disabled || spec === null) return;
+      var months = soloMonths();
       var cash = Number(document.querySelector('input[name="cash"]:checked').value);
       var mode = soloChoices.querySelector('input[name="mode"]:checked').value;
       var style = soloStyles.querySelector('input:checked').value;
-      var next = PF.newGame({ seed: L.rng.randomSeed(), months: months, cash: cash, mode: mode, style: style });
+      if (spec && spec.kind === 'real') {
+        var controls = Array.from(soloChoices.querySelectorAll('input')).concat([code, no, submit]);
+        var enabled = controls.filter(function (control) { return !control.disabled; });
+        enabled.forEach(function (control) { control.disabled = true; });
+        startButton.disabled = true;
+        startButton.textContent = '記録をたしかめています…';
+        startStatus.textContent = startButton.textContent;
+        spec = await L.dataset.fetchLatestSpec(root, months);
+        if (!startButton.isConnected) return;
+        enabled.forEach(function (control) { control.disabled = false; });
+      }
+      var next = PF.newGame({ seed: L.rng.randomSeed(), months: months, cash: cash, mode: mode, style: style, market: spec });
       setGame(next);
       save(next);
       navigate('learn', { lesson: 0 });
@@ -1332,15 +1398,17 @@
         soloChoices.querySelector('input[name="cash"][value="' + settings.cash + '"]').checked = true;
       }
     });
+    var periodChoices = h('div', {}, [h('span', { class: 'field-label', text: '期間（1 回進めると 1 か月たちます）' }),
+      h('div', { class: 'choices' }, C.PERIODS.map(function (months) { return choice('period', months, F.periodLabel(months), months + ' 回', months === C.DEFAULT_PERIOD); }))]);
+    periodChoices.addEventListener('change', picker.update);
     var soloChoices = h('div', { class: 'field', hidden: true }, [
-      modeChoices, soloStyles,
-      h('div', {}, [h('span', { class: 'field-label', text: '期間（1 回進めると 1 か月たちます）' }), h('div', { class: 'choices' }, C.PERIODS.map(function (months) { return choice('period', months, F.periodLabel(months), months + ' 回', months === C.DEFAULT_PERIOD); }))]),
+      modeChoices, soloStyles, periodChoices, picker.element,
       h('div', {}, [cashHeading, h('div', { class: 'choices' }, C.CASHES.map(function (cash) { return choice('cash', cash, F.cashLabel(cash), null, cash === C.DEFAULT_CASH); }))]),
-      startButton
+      startButton, startStatus
     ]);
     return [h('div', { class: 'setup', style: 'display:grid;gap:16px' }, [
       h('h1', { class: 'page-title', text: '投資を体験してみよう' }),
-      h('p', { class: 'notice', text: 'これは学習用のシミュレーションです。本物のお金は使いません。出てくる会社や商品は、すべて架空のものです。' }),
+      intro,
       demo ? h('p', { class: 'notice', text: '練習用です。授業の記録は、この端末の中だけに保存されます。' }) : null,
       joinForm,
       h('section', { class: 'card', style: 'display:grid;gap:12px' }, [
@@ -1429,6 +1497,10 @@
         reasons: checks.filter(function (check) { return check.checked; }).map(function (check) { return check.value; })
       };
     }
+    function orderErrorText(code) {
+      if (code === 'trades') return '取引の数が上限（1,000 件）に達しました。これ以上は売買できません。';
+      return F.errorText(code, side);
+    }
     function update() {
       var form = input();
       var checked = checkOrder(form, game, market, p.id);
@@ -1447,7 +1519,7 @@
       cash.textContent = validAmount ? yen(preview.state.cash) : '―';
       counter.textContent = note.value.length + ' / ' + C.NOTE_MAX;
       confirm.disabled = !checked.ok || lostSeat() || marketWaiting() || (buying && !canBuy(p.id));
-      error.textContent = checked.ok ? '' : F.errorText(checked.error, side);
+      error.textContent = checked.ok ? '' : orderErrorText(checked.error);
       minus.disabled = max < 1 || qty === 1;
       plus.disabled = max < 1 || qty >= max;
     }
@@ -1483,7 +1555,7 @@
         };
         var result = runOrder(dialog.side, game, market, order);
         if (!result.ok) {
-          error.textContent = F.errorText(result.error, side);
+          error.textContent = orderErrorText(result.error);
           return;
         }
         return save(result.state);
@@ -1574,13 +1646,14 @@
   function show(moveFocus) {
     charts = [];
     val = game ? PF.valuation(game, market) : null;
+    var calendar = game ? F.calendarMonth(game.market, game.month) : '';
     var screen = !game ? setup : ui.summary ? summary : ui.productId ? detail : ui.lesson !== null ? lesson : screens[ui.tab];
     var main = h('main', { class: 'main', style: game ? '' : 'grid-column:1/-1' }, screen());
     var app = h('div', { class: 'app' }, [
       h('header', { class: 'topbar' }, [
         h('span', { class: 'brand', text: 'Investment Lab' }),
-        game ? h('span', { class: 'clock' }, [
-          h('strong', { text: game.month + 'か月目' }),
+        game ? h('span', { class: calendar ? 'clock clock-dated' : 'clock' }, [
+          h('strong', { text: game.month + 'か月目' + (calendar ? '・' + calendar : '') }),
           h('span', { class: 'total', text: '/ 全' + game.months + 'か月' }),
           h('span', { class: 'progress' }, [h('span', { style: 'width:' + (game.month / game.months * 100) + '%' })])
         ]) : null
@@ -1588,6 +1661,7 @@
       h('div', { class: 'practice-wrap' }, [
         classroom ? h('div', { class: 'room-strip' }, [
           h('span', { text: classroom.meta.name }),
+          F.marketName(classroom.meta.market) ? h('span', { text: F.marketName(classroom.meta.market) }) : null,
           h('span', { class: 'num', text: '出席番号 ' + classroom.no + ' 番' })
         ]) : null,
         h('div', { class: 'practice', text: '学習用です。本物のお金は使いません。' }),

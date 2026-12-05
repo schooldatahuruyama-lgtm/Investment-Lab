@@ -109,8 +109,8 @@
     return LIFE.isLife(meta) ? modeChoices().find(function (item) { return item[0] === meta.mode; })[1] : '';
   }
 
-  function createMessage(error, mode) {
-    if (error.code === 'permission' && LIFE.isLife({ mode: mode })) {
+  function createMessage(error, mode, spec) {
+    if (error.code === 'permission' && (LIFE.isLife({ mode: mode }) || spec)) {
       return 'このモードのルームを作るには、Firebase の決まりを新しくする必要があります。docs/setup/firebase.md の「決まりを新しくする」を見てください。';
     }
     return message(error);
@@ -142,7 +142,7 @@
   }
 
   function roomMonthText(meta) {
-    var label = F.monthLabel(meta.month);
+    var label = F.datedMonth(meta.month, meta.market);
     return {
       progress: label + ' / 全 ' + meta.months + ' か月',
       timing: (meta.month === 0 ? label + 'の月' : label) + 'に出して、次の月への値動きに効きます'
@@ -160,14 +160,14 @@
     return [Math.min(month + 1, months), Math.min(month + 3, months), months];
   }
 
-  function selectedProducts(ids) {
-    var selected = D.PRODUCTS.filter(function (product) { return ids.includes(product.id); })
+  function selectedProducts(ids, spec) {
+    var selected = MK.products(spec).filter(function (product) { return ids.includes(product.id); })
       .map(function (product) { return product.id; });
     return selected.length ? selected : null;
   }
 
-  function basicProducts() {
-    return D.PRODUCTS.filter(function (product) {
+  function basicProducts(spec) {
+    return MK.products(spec).filter(function (product) {
       return product.type === 'stock' || product.type === 'deposit';
     }).map(function (product) { return product.id; });
   }
@@ -316,15 +316,18 @@
     ]);
   }
 
-  function productChoices() {
+  function productChoices(spec, previous) {
     var inputs = [];
     var plain = 'border:0;padding:0;margin:0;min-width:0';
-    var groups = D.TYPES.map(function (type) {
-      var products = D.PRODUCTS.filter(function (product) { return product.type === type.id; });
+    var offered = MK.products(spec);
+    var groups = D.TYPES.filter(function (type) {
+      return offered.some(function (product) { return product.type === type.id; });
+    }).map(function (type) {
+      var products = offered.filter(function (product) { return product.type === type.id; });
       return h('fieldset', { style: plain }, [
         h('legend', { class: 'group-label', text: type.name }),
         h('div', { class: 'checks' }, products.map(function (product) {
-          var input = h('input', { type: 'checkbox', name: 'products', value: product.id, checked: true });
+          var input = h('input', { type: 'checkbox', name: 'products', value: product.id, checked: !previous.has(product.id) || previous.get(product.id) });
           inputs.push(input);
           return h('label', { class: 'check' }, [input, h('span', {}, [h('span', {}, [
             h('span', { text: product.name }), h('small', { text: riskText(product.risk) })
@@ -341,10 +344,22 @@
       h('legend', { class: 'field-label', text: '使える商品' }),
       h('p', { class: 'hint', text: 'チェックを外した商品は、生徒の画面に出ません。ルームを作ったあとは変えられません。' }),
       h('div', { class: 'btn-row', style: 'margin:8px 0' }, [
-        button('btn', 'すべてえらぶ', function () { selectProducts(R.productIds({})); }),
-        button('btn', '株式と預貯金だけ', function () { selectProducts(basicProducts()); })
+        button('btn', 'すべてえらぶ', function () { selectProducts(R.productIds({ market: spec })); }),
+        button('btn', '株式と預貯金だけ', function () { selectProducts(basicProducts(spec)); })
       ])
     ].concat(groups));
+  }
+
+  function marketLine(spec) {
+    var text = F.marketName(spec);
+    return text ? h('p', { class: 'hint', text: text }) : null;
+  }
+
+  function csvRange(spec, months) {
+    var DS = L.dataset;
+    return '月ごとの価格の表を、はり付けます。1 行目は「年月, 商品名…」（5 つまで）。' +
+      DS.ymLabel(DS.ymAdd(spec.start, -C.HISTORY)) + ' から ' +
+      DS.ymLabel(DS.ymAdd(spec.start, months)) + ' までの、すべての月が必要です。価格は 1 円から 1,000 万円までにしてください。小数は四捨五入して、円の整数にします。';
   }
 
   function createForm() {
@@ -357,19 +372,84 @@
       cash.querySelector('legend').textContent = LIFE.isLife({ mode: modes.querySelector('input:checked').value }) ?
         'はじめの貯金' : 'はじめの資金';
     });
+    var DS = L.dataset;
+    var csv = h('textarea', { class: 'csv-box', 'aria-label': '価格の表' });
+    var csvHint = h('p', { class: 'hint' });
+    var csvStatus = h('p', { class: 'hint', role: 'status' });
+    var csvErrors = h('div', { class: 'error', role: 'alert', hidden: true });
+    var check = button('btn', 'たしかめる', checkCsv);
+    var csvBox = h('div', { hidden: true }, [
+      h('span', { class: 'field-label', text: '自分で用意した価格を足す（なくてもよい）' }),
+      csvHint, csv, h('div', { class: 'btn-row' }, [check]), csvStatus, csvErrors,
+      h('p', { class: 'hint', text: 'はり付けた価格の出どころと、使ってよいかどうかは、先生がたしかめてください。商品名は生徒の画面にそのまま出ます。' })
+    ]);
+    var checkedCsv, custom, preview;
+    var offered = h('div', {}, [productChoices(undefined, new Map())]);
+    var monthsField = choices('months', '期間（1 回進めると 1 か月たちます）', C.PERIODS.map(function (months) {
+      return [months, F.periodLabel(months), months + ' 回'];
+    }), C.DEFAULT_PERIOD);
+    function monthsSelected() { return Number(monthsField.querySelector('input:checked').value); }
+    var picker = F.marketPicker(h, monthsSelected, function (spec) {
+      var marketChanged = (preview && preview.kind) !== (spec && spec.kind);
+      preview = spec;
+      csvBox.hidden = !spec;
+      if (spec) csvHint.textContent = csvRange(spec, monthsSelected());
+      submit.disabled = spec === null;
+      clearCsv(marketChanged);
+      showError(error, '');
+    });
+    monthsField.addEventListener('change', picker.update);
+
+    function refreshProducts(reset) {
+      var previous = new Map();
+      if (!reset) offered.querySelectorAll('input').forEach(function (input) {
+        previous.set(input.value, input.checked);
+      });
+      var spec = custom ? Object.assign({}, preview, { custom: custom }) : preview;
+      offered.replaceChildren(productChoices(spec, previous));
+    }
+
+    function clearCsv(reset) {
+      checkedCsv = custom = undefined;
+      csvStatus.textContent = '';
+      csvErrors.replaceChildren();
+      csvErrors.hidden = true;
+      refreshProducts(reset);
+    }
+
+    function checkCsv() {
+      clearCsv(false);
+      showError(error, '');
+      if (!preview || !csv.value.trim()) return;
+      var result = DS.parseCsv(csv.value, preview.start, monthsSelected());
+      if (!result.ok) {
+        var lines = result.errors.slice(0, 10).map(function (entry) {
+          return h('p', { text: entry.line + ' 行目: ' + entry.message });
+        });
+        if (result.errors.length > 10) lines.push(h('p', { text: 'ほか ' + (result.errors.length - 10) + ' 件' }));
+        csvErrors.replaceChildren.apply(csvErrors, lines);
+        csvErrors.hidden = false;
+        return;
+      }
+      checkedCsv = csv.value;
+      custom = result.custom;
+      csvStatus.textContent = custom.length + ' つの商品・' + custom[0].prices.length + ' か月分を読みとりました。';
+      refreshProducts(false);
+    }
+
+    csv.addEventListener('input', function () { clearCsv(false); });
+    var startStatus = h('div', { role: 'status' });
     var form = h('form', { class: 'card', style: 'display:grid;gap:16px' }, [
       h('h2', { text: '新しいルームを作る' }),
       field('ルームの名前', name, '生徒の画面にも出ます。生徒の名前は入れないでください。'),
       modes,
-      choices('months', '期間（1 回進めると 1 か月たちます）', C.PERIODS.map(function (months) {
-        return [months, F.periodLabel(months), months + ' 回'];
-      }), C.DEFAULT_PERIOD),
+      monthsField, picker.element,
       cash,
       choices('pace', '月の進め方', [['teacher', '先生が進める', '全員が同じ月'],
         ['student', '生徒が進める', '先生が決めた月まで'], ['auto', '自動で進む', '決めた分ごと']], 'teacher'),
-      productChoices(),
+      csvBox, offered,
       choices('keep', '記録を残す期間', [['1m', '1 か月'], ['3m', '3 か月'], ['year', '年度末まで', '3月31日']], 'year'),
-      error, submit
+      error, submit, startStatus
     ]);
     form.addEventListener('submit', async function (event) {
       event.preventDefault();
@@ -381,7 +461,13 @@
         name.focus();
         return;
       }
-      var products = selectedProducts(fields.getAll('products'));
+      if (preview && csv.value.trim() && checkedCsv !== csv.value) {
+        showError(error, '先に「たしかめる」を押してください。');
+        check.focus();
+        return;
+      }
+      var spec = custom ? Object.assign({}, preview, { custom: custom }) : preview;
+      var products = selectedProducts(fields.getAll('products'), spec);
       if (!products) {
         showError(error, '商品を 1 つ以上えらんでください。');
         form.querySelector('input[name="products"]').focus();
@@ -390,15 +476,35 @@
       submit.disabled = true;
       showError(error, '');
       var version = routeVersion;
+      var enabled = [];
       try {
+        if (spec && spec.kind === 'real') {
+          enabled = Array.from(form.elements).filter(function (control) { return !control.disabled; });
+          enabled.forEach(function (control) { control.disabled = true; });
+          submit.textContent = '記録をたしかめています…';
+          startStatus.textContent = submit.textContent;
+          var latest = await DS.fetchLatestSpec(root, monthsSelected());
+          if (version !== routeVersion) return;
+          if (custom && latest.start !== spec.start) {
+            preview = latest;
+            csvHint.textContent = csvRange(preview, monthsSelected());
+            clearCsv(false);
+            showError(error, '必要な月の範囲が変わりました。価格の表を直して、もう一度「たしかめる」を押してください。');
+            return;
+          }
+          spec = custom ? Object.assign(latest, { custom: custom }) : latest;
+        }
         var created = await S.createRoom(cloud, {
           name: roomName, months: Number(fields.get('months')), cash: Number(fields.get('cash')),
-          mode: fields.get('mode'), pace: fields.get('pace'), products: products, keep: fields.get('keep')
+          mode: fields.get('mode'), pace: fields.get('pace'), products: products, keep: fields.get('keep'), market: spec
         });
         if (version === routeVersion) location.hash = '#room/' + created.room;
       } catch (failure) {
-        showError(error, createMessage(failure, fields.get('mode')));
+        showError(error, createMessage(failure, fields.get('mode'), spec));
       } finally {
+        enabled.forEach(function (control) { control.disabled = false; });
+        startStatus.textContent = '';
+        submit.textContent = 'ルームを作る';
         submit.disabled = false;
       }
     });
@@ -453,7 +559,7 @@
     }
   }
 
-  function seatRows(room, seats, summaries) {
+  function seatRows(room, seats, summaries, meta) {
     var last = Math.max(0, ...Object.keys(seats).map(Number), ...Object.keys(summaries).map(Number));
     if (!last) return h('p', { class: 'empty', text: 'まだだれも参加していません。' });
     var rows = [];
@@ -463,7 +569,7 @@
         ? back('#room/' + room + '/' + no, no + ' 番') : h('span', { text: no + ' 番' });
       if (number.tagName === 'BUTTON') number.className = 'linkish num';
       var cells = summary ? [
-        F.monthLabel(summary.month), summary.trades + ' 件', summary.reflections + ' 件', savedAt(summary.updatedAt)
+        F.datedMonth(summary.month, meta.market), summary.trades + ' 件', summary.reflections + ' 件', savedAt(summary.updatedAt)
       ].map(function (text) { return h('td', { class: 'num', text: text }); }) : [
         h('td', { class: 'seat-none left', colspan: 4, text: seats[no]
           ? '参加しました（記録はまだありません）' : 'まだ参加していません' })
@@ -690,7 +796,7 @@
         actions.setRemoving(false);
       }
     });
-    show([title, modeName(meta) ? h('p', { class: 'hint', text: modeName(meta) }) : null, expired, h('div', { class: 'grid-2' }, [h('section', { class: 'card code-box' }, [
+    show([title, marketLine(meta.market), modeName(meta) ? h('p', { class: 'hint', text: modeName(meta) }) : null, expired, h('div', { class: 'grid-2' }, [h('section', { class: 'card code-box' }, [
       h('div', { class: 'hero-label', text: '参加コード' }), code,
       h('p', { class: 'hint', text: '生徒は、このコードと出席番号を入れて参加します。' })
     ]), actions.pace]), actions.news, card('参加の状況', '番号をおすと、その生徒の記録を見られます', [seats]),
@@ -708,7 +814,7 @@
       expired.hidden = value.meta.expiresAt >= Date.now();
       updateRemoveHint(value.meta.expiresAt);
       var focused = seats.contains(document.activeElement) ? document.activeElement.textContent : null;
-      seats.replaceChildren(seatRows(room, value.seats, value.summary));
+      seats.replaceChildren(seatRows(room, value.seats, value.summary, value.meta));
       if (focused) {
         var next = Array.from(seats.querySelectorAll('button')).find(function (el) { return el.textContent === focused; });
         if (next) next.focus({ preventScroll: true });
@@ -729,13 +835,13 @@
   }
 
   function tradeCard(state, market, trade) {
-    var product = D.product(trade.productId);
+    var product = MK.product(trade.productId, state.market);
     var outcome = L.portfolio.tradeOutcome(state, market, trade);
     return h('section', { class: 'card trade' }, [
       h('div', { class: 'trade-head' }, [
         h('span', { class: 'side ' + trade.side, text: trade.side === 'buy' ? '買った' : '売った' }),
         h('span', { class: 'trade-what', text: product.name + ' ' + trade.qty.toLocaleString('ja-JP') + product.unit }),
-        h('span', { class: 'row-sub num', text: F.monthLabel(trade.month) + '・' + F.yen(trade.price * trade.qty) })
+        h('span', { class: 'row-sub num', text: F.datedMonth(trade.month, state.market) + '・' + F.yen(trade.price * trade.qty) })
       ]),
       trade.auto ? h('p', { class: 'row-sub', text: D.AUTO_REASON.label }) : h('div', { class: 'chips' }, trade.reasons.map(function (id) {
         var reason = D.REASONS.find(function (item) { return item.id === id; });
@@ -754,7 +860,7 @@
         h('thead', {}, [h('tr', {}, headings.map(function (label) { return h('th', { scope: 'col', text: label }); }))]),
         h('tbody', {}, LIFE.ledgerHistory(state).map(function (row) {
           return h('tr', {}, [
-            h('td', { text: F.monthLabel(row.month) }),
+            h('td', { text: F.datedMonth(row.month, state.market) }),
             h('td', { class: 'num' }, [F.yen(row.net), row.bonus ? h('br') : null,
               row.bonus ? h('span', { class: 'ledger-sub', text: 'ボーナスをふくむ' }) : null]),
             h('td', { class: 'num', text: F.yen(row.living) }),
@@ -790,7 +896,7 @@
           chartBox(function (el) {
             L.chart.renderLine(el, {
               label: household ? '純資産の推移' : '資産の推移', format: F.yen,
-              points: state.assetHistory.map(function (value, month) { return { label: F.monthLabel(month), value: value }; }),
+              points: state.assetHistory.map(function (value, month) { return { label: F.datedMonth(month, state.market), value: value }; }),
               baseline: { value: state.startCash, label: household ? 'はじめの貯金' : 'はじめの資金' }
             });
           })
@@ -799,7 +905,7 @@
       ]),
       household ? card('積立', '毎月、決まった数を買う', state.life.plan.length ? [
         h('div', { class: 'ledger' }, state.life.plan.map(function (item) {
-          var product = D.product(item.productId);
+          var product = MK.product(item.productId, state.market);
           return h('div', { class: 'ledger-row' }, [h('span', { text: product.name }),
             h('span', { class: 'num', text: '毎月 ' + item.qty + ' ' + product.unit })]);
         }))
@@ -830,6 +936,8 @@
     evaluation.className = 'btn';
     show([
       heading('出席番号 ' + no + ' 番', [release, evaluation, back('#room/' + room, meta.name + ' へもどる')]),
+      marketLine(meta.market),
+      record.state && F.marketName(meta.market) ? h('p', { class: 'hint', text: F.datedMonth(record.state.month, meta.market) }) : null,
       h('p', { class: 'hint', text: '「席を空ける」は、生徒が端末を替えるときに使います。記録は残り、次に入った端末が続きから使います。' }), error
     ].concat(record.state ? studentRecord(record.state, meta) : [
       h('p', { class: 'empty', text: record.broken ? 'この番号の記録が読めません。' : 'まだ記録がありません。' })
@@ -942,9 +1050,9 @@
 
   function evaluationMonthText(meta) {
     if (meta.pace === 'student') {
-      return '生徒が進める（' + (meta.month ? F.monthLabel(meta.month) + 'まで進められます' : 'まだ進められません') + '）';
+      return '生徒が進める（' + (meta.month ? F.datedMonth(meta.month, meta.market) + 'まで進められます' : 'まだ進められません') + '）';
     }
-    return F.monthLabel(meta.month) + (meta.month ? 'まで' : '');
+    return F.datedMonth(meta.month, meta.market) + (meta.month ? 'まで' : '');
   }
 
   function evaluationList(room, meta, rows) {
@@ -965,7 +1073,7 @@
       return control;
     }
     if (!rows.length) {
-      show([title, h('p', { class: 'empty', text: 'まだだれも参加していません。' })]);
+      show([title, marketLine(meta.market), h('p', { class: 'empty', text: 'まだだれも参加していません。' })]);
       return;
     }
     var summary = A.classSummary(rows.filter(function (entry) { return entry.evaluation; }));
@@ -980,7 +1088,7 @@
       return { share: holding.share, text: Math.round(holding.share * 100) + '%' };
     });
     show([
-      title, status,
+      title, marketLine(meta.market), status,
       h('p', { class: 'notice', text: '記録から出した「案」です。番号をおすと根拠を見て、先生が直せます。資産額や増減は評価に使っていません。' }),
       card('観点ごとの評価', evaluationMonthText(meta), [
         evalTable('#room/' + room + '/eval', rows), evalLegend()
@@ -1131,6 +1239,8 @@
     });
     show([
       heading('出席番号 ' + entry.no + ' 番の学習評価', [trades, back('#room/' + room + '/eval', '学習評価へもどる')]),
+      marketLine(entry.state.market),
+      F.marketName(entry.state.market) ? h('p', { class: 'hint', text: F.datedMonth(entry.state.month, entry.state.market) }) : null,
       card('観点ごとの評価', '案と、その根拠', rows.map(function (row) { return row.element; })),
       h('section', { class: 'card', style: 'display:grid;gap:10px' }, [
         h('h2', { text: '全体のメモ' }), comment,

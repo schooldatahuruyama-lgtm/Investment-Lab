@@ -747,7 +747,7 @@ test('使える商品を id の配列で指定し、全商品なら保存を省�
   });
   assert.deepEqual((await teacher.get(paths.meta(partial.room))).products, { d_teiki: true });
   const all = await session.createRoom(teacher, {
-    ...settings, products: PRODUCTS.map(product => product.id), random: () => 0.75
+    ...settings, products: PRODUCTS.filter(product => !product.real).map(product => product.id), random: () => 0.75
   });
   assert.equal((await teacher.get(paths.meta(all.room))).products, undefined);
 });
@@ -916,4 +916,16 @@ test('評価の書き込みと削除は所有者の先生だけができる', as
   }
   await session.saveEval(f.teacher, f.id, 12, null);
   assert.deepEqual(await session.loadEvals(f.teacher, f.id), {});
+});
+
+test('市場の指定を検査し、選べる商品と生徒の記録に使う', async () => {
+  const { teacher } = await setup();
+  const market = { kind: 'replay', start: '2008-01' };
+  const options = { ...settings, market, random: () => 0.5 };
+  await assert.rejects(session.createRoom(teacher, { ...options, market: { ...market, start: '1999-06' } }), { code: 'invalid' });
+  await assert.rejects(session.createRoom(teacher, { ...options, products: ['x_union'] }), { code: 'invalid' });
+  const created = await session.createRoom(teacher, { ...options, products: ['r_usd'] });
+  const meta = await teacher.get(paths.meta(created.room));
+  assert.deepEqual(meta.market, market);
+  assert.deepEqual(meta.products, { r_usd: true });
 });

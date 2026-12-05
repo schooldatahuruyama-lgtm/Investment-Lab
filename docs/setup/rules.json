@@ -36,7 +36,7 @@
         "meta": {
           ".read": "auth != null",
           ".write": "auth != null && newData.exists() && newData.child('owner').val() === auth.uid && ((!data.exists() && root.child('teachers').child(auth.uid).val() === true && $room.matches(/^[A-Za-z0-9]{20}$/)) || data.child('owner').val() === auth.uid)",
-          ".validate": "newData.hasChildren(['owner', 'name', 'code', 'seed', 'months', 'cash', 'pace', 'month', 'createdAt', 'expiresAt']) && (!data.exists() || (newData.child('code').val() === data.child('code').val() && newData.child('seed').val() === data.child('seed').val() && newData.child('months').val() === data.child('months').val() && newData.child('cash').val() === data.child('cash').val() && newData.child('mode').val() === data.child('mode').val() && newData.child('month').val() >= data.child('month').val()))",
+          ".validate": "newData.hasChildren(['owner', 'name', 'code', 'seed', 'months', 'cash', 'pace', 'month', 'createdAt', 'expiresAt']) && (!data.exists() || (newData.child('code').val() === data.child('code').val() && newData.child('seed').val() === data.child('seed').val() && newData.child('months').val() === data.child('months').val() && newData.child('cash').val() === data.child('cash').val() && newData.child('mode').val() === data.child('mode').val() && newData.child('market').exists() === data.child('market').exists() && newData.child('month').val() >= data.child('month').val()))",
           "owner": {
             ".validate": "newData.isString()"
           },
@@ -64,9 +64,72 @@
           "mode": {
             ".validate": "newData.val() === 'saving' || newData.val() === 'life'"
           },
+          "market": {
+            ".validate": "newData.hasChildren(['kind', 'start']) && (!data.exists() || (newData.child('extra').exists() === data.child('extra').exists() && newData.child('custom').exists() === data.child('custom').exists()))",
+            "kind": {
+              ".validate": "(newData.val() === 'real' || newData.val() === 'replay') && (!data.exists() || newData.val() === data.val())"
+            },
+            "start": {
+              ".validate": "newData.isString() && newData.val().length === 7 && newData.val().matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/) && (!data.exists() || newData.val() === data.val())"
+            },
+            "extra": {
+              ".validate": "newData.hasChildren(['start', 'end', 'USD', 'EUR', 'AUD'])",
+              "start": {
+                ".validate": "newData.isString() && newData.val().length === 7 && newData.val().matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/) && (!data.exists() || newData.val() === data.val())"
+              },
+              "end": {
+                ".validate": "newData.isString() && newData.val().length === 7 && newData.val().matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/) && (!data.exists() || newData.val() === data.val())"
+              },
+              "USD": {
+                ".validate": "newData.hasChild('0') && (!data.exists() || (newData.child('0').exists() === data.child('0').exists() && newData.child('1').exists() === data.child('1').exists() && newData.child('2').exists() === data.child('2').exists() && newData.child('3').exists() === data.child('3').exists() && newData.child('4').exists() === data.child('4').exists() && newData.child('5').exists() === data.child('5').exists() && newData.child('6').exists() === data.child('6').exists() && newData.child('7').exists() === data.child('7').exists() && newData.child('8').exists() === data.child('8').exists() && newData.child('9').exists() === data.child('9').exists() && newData.child('10').exists() === data.child('10').exists() && newData.child('11').exists() === data.child('11').exists() && newData.child('12').exists() === data.child('12').exists() && newData.child('13').exists() === data.child('13').exists() && newData.child('14').exists() === data.child('14').exists() && newData.child('15').exists() === data.child('15').exists() && newData.child('16').exists() === data.child('16').exists() && newData.child('17').exists() === data.child('17').exists() && newData.child('18').exists() === data.child('18').exists() && newData.child('19').exists() === data.child('19').exists() && newData.child('20').exists() === data.child('20').exists() && newData.child('21').exists() === data.child('21').exists() && newData.child('22').exists() === data.child('22').exists() && newData.child('23').exists() === data.child('23').exists()))",
+                "$i": {
+                  ".validate": "$i.matches(/^(0|[1-9]|1[0-9]|2[0-3])$/) && newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000 && (!data.exists() || newData.val() === data.val())"
+                }
+              },
+              "EUR": {
+                ".validate": "newData.hasChild('0') && (!data.exists() || (newData.child('0').exists() === data.child('0').exists() && newData.child('1').exists() === data.child('1').exists() && newData.child('2').exists() === data.child('2').exists() && newData.child('3').exists() === data.child('3').exists() && newData.child('4').exists() === data.child('4').exists() && newData.child('5').exists() === data.child('5').exists() && newData.child('6').exists() === data.child('6').exists() && newData.child('7').exists() === data.child('7').exists() && newData.child('8').exists() === data.child('8').exists() && newData.child('9').exists() === data.child('9').exists() && newData.child('10').exists() === data.child('10').exists() && newData.child('11').exists() === data.child('11').exists() && newData.child('12').exists() === data.child('12').exists() && newData.child('13').exists() === data.child('13').exists() && newData.child('14').exists() === data.child('14').exists() && newData.child('15').exists() === data.child('15').exists() && newData.child('16').exists() === data.child('16').exists() && newData.child('17').exists() === data.child('17').exists() && newData.child('18').exists() === data.child('18').exists() && newData.child('19').exists() === data.child('19').exists() && newData.child('20').exists() === data.child('20').exists() && newData.child('21').exists() === data.child('21').exists() && newData.child('22').exists() === data.child('22').exists() && newData.child('23').exists() === data.child('23').exists()))",
+                "$i": {
+                  ".validate": "$i.matches(/^(0|[1-9]|1[0-9]|2[0-3])$/) && newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000 && (!data.exists() || newData.val() === data.val())"
+                }
+              },
+              "AUD": {
+                ".validate": "newData.hasChild('0') && (!data.exists() || (newData.child('0').exists() === data.child('0').exists() && newData.child('1').exists() === data.child('1').exists() && newData.child('2').exists() === data.child('2').exists() && newData.child('3').exists() === data.child('3').exists() && newData.child('4').exists() === data.child('4').exists() && newData.child('5').exists() === data.child('5').exists() && newData.child('6').exists() === data.child('6').exists() && newData.child('7').exists() === data.child('7').exists() && newData.child('8').exists() === data.child('8').exists() && newData.child('9').exists() === data.child('9').exists() && newData.child('10').exists() === data.child('10').exists() && newData.child('11').exists() === data.child('11').exists() && newData.child('12').exists() === data.child('12').exists() && newData.child('13').exists() === data.child('13').exists() && newData.child('14').exists() === data.child('14').exists() && newData.child('15').exists() === data.child('15').exists() && newData.child('16').exists() === data.child('16').exists() && newData.child('17').exists() === data.child('17').exists() && newData.child('18').exists() === data.child('18').exists() && newData.child('19').exists() === data.child('19').exists() && newData.child('20').exists() === data.child('20').exists() && newData.child('21').exists() === data.child('21').exists() && newData.child('22').exists() === data.child('22').exists() && newData.child('23').exists() === data.child('23').exists()))",
+                "$i": {
+                  ".validate": "$i.matches(/^(0|[1-9]|1[0-9]|2[0-3])$/) && newData.isNumber() && newData.val() >= 1 && newData.val() <= 1000 && (!data.exists() || newData.val() === data.val())"
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "custom": {
+              ".validate": "newData.hasChild('0') && (!data.exists() || (newData.child('0').exists() === data.child('0').exists() && newData.child('1').exists() === data.child('1').exists() && newData.child('2').exists() === data.child('2').exists() && newData.child('3').exists() === data.child('3').exists() && newData.child('4').exists() === data.child('4').exists()))",
+              "$i": {
+                ".validate": "$i.matches(/^[0-4]$/) && newData.hasChildren(['id', 'name', 'prices'])",
+                "id": {
+                  ".validate": "newData.isString() && newData.val().matches(/^c[1-5]$/) && (!data.exists() || newData.val() === data.val())"
+                },
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20 && (!data.exists() || newData.val() === data.val())"
+                },
+                "prices": {
+                  ".validate": "newData.hasChild('0') && (!data.exists() || (newData.child('0').exists() === data.child('0').exists() && newData.child('1').exists() === data.child('1').exists() && newData.child('2').exists() === data.child('2').exists() && newData.child('3').exists() === data.child('3').exists() && newData.child('4').exists() === data.child('4').exists() && newData.child('5').exists() === data.child('5').exists() && newData.child('6').exists() === data.child('6').exists() && newData.child('7').exists() === data.child('7').exists() && newData.child('8').exists() === data.child('8').exists() && newData.child('9').exists() === data.child('9').exists() && newData.child('10').exists() === data.child('10').exists() && newData.child('11').exists() === data.child('11').exists() && newData.child('12').exists() === data.child('12').exists() && newData.child('13').exists() === data.child('13').exists() && newData.child('14').exists() === data.child('14').exists() && newData.child('15').exists() === data.child('15').exists() && newData.child('16').exists() === data.child('16').exists() && newData.child('17').exists() === data.child('17').exists() && newData.child('18').exists() === data.child('18').exists() && newData.child('19').exists() === data.child('19').exists() && newData.child('20').exists() === data.child('20').exists() && newData.child('21').exists() === data.child('21').exists() && newData.child('22').exists() === data.child('22').exists() && newData.child('23').exists() === data.child('23').exists() && newData.child('24').exists() === data.child('24').exists() && newData.child('25').exists() === data.child('25').exists() && newData.child('26').exists() === data.child('26').exists() && newData.child('27').exists() === data.child('27').exists() && newData.child('28').exists() === data.child('28').exists() && newData.child('29').exists() === data.child('29').exists() && newData.child('30').exists() === data.child('30').exists() && newData.child('31').exists() === data.child('31').exists() && newData.child('32').exists() === data.child('32').exists() && newData.child('33').exists() === data.child('33').exists() && newData.child('34').exists() === data.child('34').exists() && newData.child('35').exists() === data.child('35').exists() && newData.child('36').exists() === data.child('36').exists() && newData.child('37').exists() === data.child('37').exists() && newData.child('38').exists() === data.child('38').exists() && newData.child('39').exists() === data.child('39').exists() && newData.child('40').exists() === data.child('40').exists() && newData.child('41').exists() === data.child('41').exists() && newData.child('42').exists() === data.child('42').exists() && newData.child('43').exists() === data.child('43').exists() && newData.child('44').exists() === data.child('44').exists() && newData.child('45').exists() === data.child('45').exists() && newData.child('46').exists() === data.child('46').exists() && newData.child('47').exists() === data.child('47').exists() && newData.child('48').exists() === data.child('48').exists() && newData.child('49').exists() === data.child('49').exists() && newData.child('50').exists() === data.child('50').exists() && newData.child('51').exists() === data.child('51').exists() && newData.child('52').exists() === data.child('52').exists() && newData.child('53').exists() === data.child('53').exists() && newData.child('54').exists() === data.child('54').exists() && newData.child('55').exists() === data.child('55').exists() && newData.child('56').exists() === data.child('56').exists() && newData.child('57').exists() === data.child('57').exists() && newData.child('58').exists() === data.child('58').exists() && newData.child('59').exists() === data.child('59').exists() && newData.child('60').exists() === data.child('60').exists() && newData.child('61').exists() === data.child('61').exists() && newData.child('62').exists() === data.child('62').exists() && newData.child('63').exists() === data.child('63').exists() && newData.child('64').exists() === data.child('64').exists() && newData.child('65').exists() === data.child('65').exists() && newData.child('66').exists() === data.child('66').exists() && newData.child('67').exists() === data.child('67').exists() && newData.child('68').exists() === data.child('68').exists() && newData.child('69').exists() === data.child('69').exists() && newData.child('70').exists() === data.child('70').exists() && newData.child('71').exists() === data.child('71').exists() && newData.child('72').exists() === data.child('72').exists()))",
+                  "$i": {
+                    ".validate": "$i.matches(/^(0|[1-9]|[1-6][0-9]|7[0-2])$/) && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 10000000 && (!data.exists() || newData.val() === data.val())"
+                  }
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
           "products": {
             "$id": {
-              ".validate": "newData.val() === true && $id.matches(/^(s_mirai|s_aozora|s_hikari|s_green|s_minato|s_sakura|s_tsubasa|s_hoshi|f_japan|f_world|b_kokusai|d_teiki|x_union|g_gold|c_picoin)$/)"
+              ".validate": "newData.val() === true && $id.matches(/^(s_mirai|s_aozora|s_hikari|s_green|s_minato|s_sakura|s_tsubasa|s_hoshi|f_japan|f_world|b_kokusai|d_teiki|x_union|g_gold|c_picoin|r_usd|r_eur|r_aud|c[1-5])$/) && (!$id.matches(/^r_(usd|eur|aud)$/) || newData.parent().parent().hasChild('market')) && (!$id.matches(/^c[1-5]$/) || newData.parent().parent().child('market/custom/0/id').val() === $id || newData.parent().parent().child('market/custom/1/id').val() === $id || newData.parent().parent().child('market/custom/2/id').val() === $id || newData.parent().parent().child('market/custom/3/id').val() === $id || newData.parent().parent().child('market/custom/4/id').val() === $id) && ($id !== 'x_union' || !newData.parent().parent().hasChild('market'))"
             },
             ".validate": "newData.hasChildren()"
           },
@@ -106,7 +169,7 @@
             ".write": "auth != null && ((newData.exists() && data.parent().parent().child('seats').child($no).val() === auth.uid) || (!newData.exists() && data.parent().parent().child('meta').child('owner').val() === auth.uid))",
             ".validate": "newData.hasChildren(['state', 'updatedAt'])",
             "state": {
-              ".validate": "newData.isString() && newData.val().length <= 200000"
+              ".validate": "newData.isString() && newData.val().length <= 3000000"
             },
             "updatedAt": {
               ".validate": "newData.isNumber()"

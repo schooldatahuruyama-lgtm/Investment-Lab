@@ -40,7 +40,7 @@
 ### 3-2. 市場の指定（記録に持つ）
 
 ```js
-market: { kind: 'real' | 'replay', start: '2008-01', extra: { end: '2027-01', USD: [..], EUR: [..], AUD: [..] } }
+market: { kind: 'real' | 'replay', start: '2008-01', extra: { start: '2026-12', end: '2027-01', USD: [..], EUR: [..], AUD: [..] } }
 ```
 
 - 1 人: `state.market`。ルーム: `meta.market`（作ったあとは変えられない）。なければ架空。

@@ -5,9 +5,11 @@
   var config = node ? require('./config.js') : root.InvestLab.config;
   var data = node ? require('./data.js') : root.InvestLab.data;
 
+  var dataset = node ? require('./dataset.js') : root.InvestLab.dataset;
+  var market = node ? require('./market.js') : root.InvestLab.market;
   var life = node ? require('./life.js') : root.InvestLab.life;
 
-  function validLedger(ledger, month) {
+  function validLedger(ledger, month, product) {
     return Array.isArray(ledger) && ledger.length === month && Array.from(ledger).every(function (row, index) {
       return row && row.month === index + 1 &&
         ['gross', 'tax', 'insurance', 'bonus', 'living', 'interest', 'repaid', 'borrowed'].every(function (key) {
@@ -18,29 +20,32 @@
           return event.id === row.event.id;
         }) && isInt(row.event.amount) && Math.abs(row.event.amount) <= config.MAX_MONEY)) &&
         Array.isArray(row.plan) && Array.from(row.plan).every(function (item) {
-          return item && data.product(item.productId) && isQty(item.qty) && item.qty <= config.LIFE.PLAN_QTY_MAX &&
+          var offered = item && product(item.productId);
+          return offered && isQty(item.qty, offered) && item.qty <= config.LIFE.PLAN_QTY_MAX &&
             isMoney(item.price) && item.price > 0 && typeof item.bought === 'boolean' &&
-            (item.reason === undefined || (!item.bought && ['cash', 'debt', 'limit'].includes(item.reason)));
+            (item.reason === undefined || (!item.bought && ['cash', 'debt', 'limit', 'trades'].includes(item.reason)));
         });
     });
   }
 
   function isInt(v) { return Number.isSafeInteger(v); }
   function isMoney(v) { return isInt(v) && v >= 0 && v <= config.MAX_MONEY; }
-  function isQty(v) { return isInt(v) && v > 0 && v <= config.MAX_QTY; }
+  function isQty(v, product) { return isInt(v) && v > 0 && v <= (product.custom ? config.CUSTOM_QTY_MAX : config.MAX_QTY); }
   var reasonIds = data.REASONS.map(function (r) { return r.id; });
 
   // 直す所の一覧を返す。空なら合格。
-  function validate(s) {
+  function validate(s, options) {
     var errors = [];
     if (!s || typeof s !== 'object' || Array.isArray(s)) return ['形がちがう'];
+    if (!dataset.validateSpec(s.market, s.months).ok) return ['market'];
     var household = life.isLife(s);
+    function product(id) { return market.product(id, s.market); }
     if (s.mode !== undefined && !config.MODES.includes(s.mode)) errors.push('mode');
     if (household) {
       if (!s.life || typeof s.life !== 'object' || Array.isArray(s.life) ||
           !life.style(s.life.style) || !life.setPlan(s, s.life.plan).ok || !isMoney(s.life.debt) ||
           !isMoney(s.life.taxPaid) || (s.life.saleTax !== undefined && !isMoney(s.life.saleTax)) ||
-          !validLedger(s.life.ledger, s.month)) errors.push('life');
+          !validLedger(s.life.ledger, s.month, product)) errors.push('life');
     } else if (s.life !== undefined) errors.push('life');
     if (s.v !== 1) errors.push('版がちがう');
     if (!isInt(s.seed) || s.seed < 0) errors.push('seed');
@@ -52,17 +57,21 @@
     if (!s.holdings || typeof s.holdings !== 'object' || Array.isArray(s.holdings)) errors.push('holdings');
     else Object.keys(s.holdings).forEach(function (id) {
       var h = s.holdings[id];
-      if (!data.product(id)) errors.push('知らない商品: ' + id);
-      else if (!h || !isQty(h.qty) || !isMoney(h.cost)) errors.push('保有: ' + id);
+      var offered = product(id);
+      if (!offered) errors.push('知らない商品: ' + id);
+      else if (!h || !isQty(h.qty, offered) || !isMoney(h.cost)) errors.push('保有: ' + id);
     });
     if (!Array.isArray(s.trades)) errors.push('trades');
     else {
+      // 保存済みの記録は、取引の上限を入れる前のものも読みこむ。
+      if (s.trades.length > config.TRADES_MAX && !(options && options.allowLegacyTrades)) errors.push('trades');
       var seen = {};
       var lastMonth = 0;
       s.trades.forEach(function (t, i) {
-        var ok = t && isInt(t.no) && !seen[t.no] && isInt(t.month) && t.month >= lastMonth && t.month <= s.month &&
-          (t.side === 'buy' || t.side === 'sell') && data.product(t.productId) &&
-          isQty(t.qty) && isMoney(t.price) && t.price > 0 &&
+        var offered = t && product(t.productId);
+        var ok = offered && isInt(t.no) && !seen[t.no] && isInt(t.month) && t.month >= lastMonth && t.month <= s.month &&
+          (t.side === 'buy' || t.side === 'sell') &&
+          isQty(t.qty, offered) && isMoney(t.price) && t.price > 0 &&
           Array.isArray(t.reasons) && typeof t.note === 'string' && typeof t.reflection === 'string' &&
           t.reasons.length > 0 && new Set(t.reasons).size === t.reasons.length &&
           (t.auto === true
@@ -81,7 +90,7 @@
     }
     if (!Array.isArray(s.assetHistory) || s.assetHistory.length !== (isInt(s.month) ? s.month + 1 : -1) ||
         !s.assetHistory.every(function (amount) {
-          return household ? isInt(amount) && Math.abs(amount) <= config.MAX_MONEY : isMoney(amount);
+          return typeof amount === 'number' && isMoney(household ? Math.abs(amount) : amount);
         })) errors.push('assetHistory');
     return errors;
   }
@@ -102,7 +111,7 @@
       if (text === null || text === undefined) return { empty: true };
       var obj;
       try { obj = JSON.parse(text); } catch (e) { return { broken: true }; }
-      if (validate(obj).length) return { broken: true };
+      if (validate(obj, { allowLegacyTrades: true }).length) return { broken: true };
       return { state: obj };
     }
     function save(state) {

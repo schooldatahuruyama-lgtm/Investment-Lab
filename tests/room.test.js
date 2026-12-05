@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const room = require('../js/room.js');
 const market = require('../js/market.js');
-const { NEWS, PRODUCTS } = require('../js/data.js');
+const { NEWS } = require('../js/data.js');
 
 const meta = room.newMeta({
   owner: 'teacher-test', name: ' 練習 ', code: 'K7M4QX', seed: 42,
@@ -43,7 +43,7 @@ test('メタデータの初期値と入力の検査', () => {
 });
 
 test('使える商品を商品一覧の順で返す', () => {
-  const ids = PRODUCTS.map(product => product.id);
+  const ids = market.products().map(product => product.id);
   assert.deepEqual(room.productIds(meta), ids);
   assert.deepEqual(room.productIds({ ...meta, products: {} }), ids);
   assert.deepEqual(room.productIds({ ...meta, products: { g_gold: true, s_mirai: true } }), ['s_mirai', 'g_gold']);

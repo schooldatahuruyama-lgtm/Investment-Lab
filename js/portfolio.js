@@ -6,6 +6,7 @@
   var data = node ? require('./data.js') : root.InvestLab.data;
   var marketLib = node ? require('./market.js') : root.InvestLab.market;
 
+  var dataset = node ? require('./dataset.js') : root.InvestLab.dataset;
   var life = node ? require('./life.js') : root.InvestLab.life;
 
   function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
@@ -24,6 +25,9 @@
       tutorialDone: false,
       finished: false
     };
+    if (opts.market && opts.market.kind !== 'fiction' && dataset.validateSpec(opts.market, opts.months).ok) {
+      state.market = clone(opts.market);
+    }
     if (life.isLife(opts)) {
       state.mode = opts.mode;
       state.life = { style: opts.style || config.LIFE.DEFAULT_STYLE, plan: [], debt: 0, taxPaid: 0, ledger: [] };
@@ -49,10 +53,11 @@
   }
 
   // 売買に共通の確認。問題があればエラーのコードを返す。
-  function check(state, order) {
+  function check(state, order, selling) {
     if (state.finished || state.month >= state.months) return 'finished';
-    var p = data.product(order.productId);
-    if (!p) return 'product';
+    if (state.trades.length >= config.TRADES_MAX) return 'trades';
+    if (!marketLib.product(order.productId, state.market) &&
+        !(selling && Object.hasOwn(state.holdings, order.productId))) return 'product';
     if (!Number.isSafeInteger(order.qty) || order.qty <= 0 || order.qty > config.MAX_QTY) return 'qty';
     var reasons = order.reasons;
     if (!Array.isArray(reasons) || reasons.length === 0) return 'reason';
@@ -84,10 +89,13 @@
     var error = check(state, order);
     if (error) return { ok: false, error: error };
     var price = marketLib.priceAt(market, order.productId, state.month);
+    if (!(price > 0)) return { ok: false, error: 'product' };
     var cost = price * order.qty;
     if (cost > state.cash) return { ok: false, error: 'cash' };
     var holding = state.holdings[order.productId];
-    if (holding && holding.qty + order.qty > config.MAX_QTY) return { ok: false, error: 'qty' };
+    var product = marketLib.product(order.productId, state.market);
+    var limit = product.custom ? config.CUSTOM_QTY_MAX : config.MAX_QTY;
+    if ((holding ? holding.qty : 0) + order.qty > limit) return { ok: false, error: 'qty' };
     if (life.isLife(state) && ((holding ? holding.cost : 0) + cost > config.MAX_MONEY ||
         valuation(state, market).total > config.MAX_MONEY)) return { ok: false, error: 'money' };
     var next = clone(state);
@@ -101,29 +109,29 @@
   }
 
   function sell(state, market, order) {
-    var error = check(state, order);
+    var error = check(state, order, true);
     if (error) return { ok: false, error: error };
     var h = state.holdings[order.productId];
     if (!h || h.qty < order.qty) return { ok: false, error: 'holding' };
     var price = marketLib.priceAt(market, order.productId, state.month);
+    if (!(price > 0)) return { ok: false, error: 'product' };
+    var household = life.isLife(state);
+    // 税引き後の現金が保存できる範囲か確認する。
+    var tax = household ? life.saleTax(state, market, order) : 0;
+    var cash = state.cash + price * order.qty - tax;
+    if (cash > config.MAX_MONEY) return { ok: false, error: 'money' };
     var next = clone(state);
     var nh = next.holdings[order.productId];
     nh.qty -= order.qty;
     if (nh.qty === 0) delete next.holdings[order.productId];
     else {
-      // 取得代金を商と余りに分け、大きな金額でも按分の丸めを正確に行う。
-      var whole = Math.floor(h.cost / h.qty);
-      var remainder = h.cost % h.qty;
-      nh.cost -= whole * order.qty + Math.round(remainder * order.qty / h.qty);
-    }
-    next.cash += price * order.qty;
-    record(next, 'sell', order, price);
-    if (life.isLife(state)) {
-      // 取得代金を丸めず、大きな金額でも整数のまま税額を切り捨てる。
+      // 取得代金の按分を整数演算で四捨五入する。
       var heldQty = BigInt(h.qty);
-      var gain = (BigInt(price || 0) * heldQty - BigInt(h.cost)) * BigInt(order.qty);
-      var tax = gain > 0n ? Number(gain * BigInt(config.LIFE.GAIN_TAX_PCT) / (100n * heldQty)) : 0;
-      next.cash -= tax;
+      nh.cost -= Number((BigInt(h.cost) * BigInt(order.qty) + heldQty / 2n) / heldQty);
+    }
+    next.cash = cash;
+    record(next, 'sell', order, price);
+    if (household) {
       next.life.saleTax = (next.life.saleTax || 0) + tax;
       if (next.life.saleTax > config.MAX_MONEY || valuation(next, market).total > config.MAX_MONEY) {
         return { ok: false, error: 'money' };
@@ -136,9 +144,11 @@
   // 今の月で買える最大の数量
   function maxBuy(state, market, productId) {
     var price = marketLib.priceAt(market, productId, state.month);
-    if (!price) return 0;
+    var product = marketLib.product(productId, state.market);
+    if (!price || !product) return 0;
+    var limit = product.custom ? config.CUSTOM_QTY_MAX : config.MAX_QTY;
     var h = state.holdings[productId];
-    return Math.min(Math.floor(state.cash / price), config.MAX_QTY - (h ? h.qty : 0));
+    return Math.min(Math.floor(state.cash / price), limit - (h ? h.qty : 0));
   }
 
   function valuation(state, market, month) {
@@ -157,12 +167,12 @@
         pnlPct: h.cost > 0 ? pnl / h.cost * 100 : 0
       });
     });
-    var order = data.PRODUCTS.map(function (p) { return p.id; });
+    var order = marketLib.products(state.market).map(function (p) { return p.id; });
     items.sort(function (a, b) { return order.indexOf(a.productId) - order.indexOf(b.productId); });
     var byType = [];
     data.TYPES.forEach(function (t) {
       var value = 0;
-      items.forEach(function (it) { if (data.product(it.productId).type === t.id) value += it.value; });
+      items.forEach(function (it) { if (marketLib.product(it.productId, state.market)?.type === t.id) value += it.value; });
       if (value > 0) byType.push({ type: t.id, name: t.name, color: t.color, value: value, share: total > 0 ? value / total : 0 });
     });
     var maxItem = null;

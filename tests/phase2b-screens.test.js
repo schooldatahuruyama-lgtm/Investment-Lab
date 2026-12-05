@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const data = require('../js/data.js');
+const fictionProducts = data.PRODUCTS.filter(product => !product.real);
 const market = require('../js/market.js');
 const portfolio = require('../js/portfolio.js');
 const room = require('../js/room.js');
@@ -75,8 +76,8 @@ test('授業から出る文は、端末に保存できない未送信の記録�
 });
 
 test('商品の制限はマーケットに適用され、保有済みの商品は資産に残って売れる', () => {
-  assert.deepEqual(app.marketProducts(null), data.PRODUCTS);
-  assert.deepEqual(app.marketProducts({}), data.PRODUCTS);
+  assert.deepEqual(app.marketProducts(null), fictionProducts);
+  assert.deepEqual(app.marketProducts({}), fictionProducts);
   const meta = { products: { d_teiki: true } };
   assert.deepEqual(app.marketProducts(meta).map((product) => product.id), ['d_teiki']);
   const productId = 's_mirai';
@@ -236,7 +237,7 @@ test('生徒が進められる上限は最後の月までのばせる', () => {
 });
 
 test('商品を選択し、種類とリスクに合う表示を返す', () => {
-  const all = data.PRODUCTS.map(product => product.id);
+  const all = fictionProducts.map(product => product.id);
   assert.deepEqual(teacher.selectedProducts(all), all);
   assert.deepEqual(teacher.selectedProducts(['d_teiki', 's_mirai']), ['s_mirai', 'd_teiki']);
   assert.equal(teacher.selectedProducts([]), null);
