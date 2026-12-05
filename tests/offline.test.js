@@ -104,6 +104,45 @@ test('フォント一覧は存在するファイルだけを含み、両方の�
   assert.ok(files.length < allFonts.length);
 });
 
+test('選択ボタンの枠は .choice の直下の span だけに付ける', () => {
+  function choiceBorders(css) {
+    let descendantBorder = false;
+    let directBorder = false;
+    const uncommented = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    // @media の内側も含め、入れ子のない宣言ブロックを順に読む。
+    for (const [, selectorList, declarations] of uncommented.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = selectorList.split(',').map((selector) =>
+        selector.trim().replace(/\s+/g, ' ').replace(/\s*>\s*/g, ' > '));
+      if (selectors.includes('.choice span') &&
+          /(?:^|;)\s*border(?!-(?:radius|color)\s*:)(?:-[\w-]+)?\s*:/i.test(declarations)) {
+        descendantBorder = true;
+      }
+      if (selectors.includes('.choice > span') && /(?:^|;)\s*border\s*:/i.test(declarations)) {
+        directBorder = true;
+      }
+    }
+    return { descendantBorder, directBorder };
+  }
+
+  assert.equal(choiceBorders('.choice span { border: 1px solid red; }').descendantBorder, true);
+  assert.equal(choiceBorders('.choice span { color: red }').descendantBorder, false);
+  assert.equal(choiceBorders('.choice > span { border: 1px solid #000 }').directBorder, true);
+  assert.equal(choiceBorders('.a, .choice span { border: 0 }').descendantBorder, true);
+  assert.equal(choiceBorders('.choice span { border-radius: 2px; border-color: red }').descendantBorder, false);
+  assert.deepEqual(choiceBorders(`
+    /* .choice span { border: 0 } */
+    @media (min-width: 700px) {
+      .choice  span { color: red; border-top: 0 }
+      .choice>span { color: red; border: 1px solid #000 }
+    }
+  `), { descendantBorder: true, directBorder: true });
+  assert.equal(choiceBorders('/* .choice span { border: 0 } */').descendantBorder, false);
+
+  const { descendantBorder, directBorder } = choiceBorders(read('css/app.css'));
+  assert.equal(descendantBorder, false, '.choice span に枠の宣言がある');
+  assert.equal(directBorder, true, '.choice > span に border の宣言がない');
+});
+
 test('必要なフォントを単一、区間、ワイルドカードの Unicode 範囲から選ぶ', async () => {
   const { neededFiles } = await import('../tools/font-list.mjs');
   const css = `
