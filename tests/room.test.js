@@ -30,7 +30,7 @@ test('コードと出席番号の表記ゆれを受け、範囲外の入力を�
 
 test('メタデータの初期値と入力の検査', () => {
   assert.equal(meta.name, '練習');
-  assert.equal(meta.month, meta.months);
+  assert.equal(meta.month, 0);
   assert.equal(meta.createdAt, 1);
   assert.equal(meta.expiresAt, 2);
   assert.deepEqual(room.validateMeta({ ...meta, products: { s_mirai: true } }), []);
@@ -122,7 +122,7 @@ test('当月の先生のニュースを追加し、終了、知らない id、�
   const current = { ...meta, month };
   const original = market.newsAt(base, month);
   const ids = NEWS.filter(tpl => !original.some(item => item.id === tpl.id)).map(tpl => tpl.id);
-  assert.deepEqual(room.addForced(meta, ids[0], base), { ok: false, reason: 'finished' });
+  assert.deepEqual(room.addForced({ ...meta, month: meta.months }, ids[0], base), { ok: false, reason: 'finished' });
   assert.deepEqual(room.addForced(current, 'unknown', base), { ok: false, reason: 'unknown' });
   assert.deepEqual(room.addForced(current, original[0].id, base), { ok: false, reason: 'duplicate' });
   const first = room.addForced(current, ids[0], base);
@@ -148,10 +148,9 @@ test('進め方に応じて追いつく回数と生徒の月送りを決める',
 test('新しいルームの開始月と使える商品を決める', () => {
   const options = { ...meta, now: 1, keepUntil: 2, month: undefined };
   for (const pace of ['teacher', 'auto', 'student']) {
-    const initial = pace === 'student' ? 12 : 0;
-    assert.equal(room.newMeta({ ...options, pace }).month, initial);
+    assert.equal(room.newMeta({ ...options, pace }).month, 0);
     assert.equal(room.newMeta({ ...options, pace, month: 2 }).month, 2);
-    for (const month of [-1, 1.5, 13, '2']) assert.equal(room.newMeta({ ...options, pace, month }).month, initial);
+    for (const month of [-1, 1.5, 13, '2']) assert.equal(room.newMeta({ ...options, pace, month }).month, 0);
   }
   assert.equal(room.allowed(meta, 's_mirai'), true);
   assert.equal(room.allowed(meta, 'unknown'), false);
@@ -181,5 +180,24 @@ test('端末のメタデータは月か先生のニュースが進んだとき�
   assert.equal(room.newerMeta(current, { ...added, forced: { 1: [first], 2: [first, third] } }), current);
   for (const fields of [{ code: 'AAAAAA' }, { seed: 1 }, { months: 36 }, { cash: 1 }]) {
     assert.equal(room.newerMeta(current, { ...later, ...fields }), current);
+  }
+});
+
+test('自動進行はしめきりに 1 か月だけ進め、最後の月で止まる', () => {
+  const options = { running: true, deadline: 120000, now: 120000, month: 4, months: 12, minutes: 2 };
+  const stopped = { advance: false, deadline: null, running: false };
+  for (const overrides of [
+    { running: false }, { month: 12 }, { now: NaN }, { now: '120000' },
+    { deadline: null }, { deadline: Infinity }, { minutes: 4 }
+  ]) assert.deepEqual(room.autoStep({ ...options, ...overrides }), stopped);
+  assert.deepEqual(room.autoStep({ ...options, now: 119999 }), { advance: false, deadline: 120000, running: true });
+  assert.deepEqual(room.autoStep(options), { advance: true, deadline: 240000, running: true });
+  assert.deepEqual(room.autoStep({ ...options, now: 900000 }), { advance: true, deadline: 1020000, running: true });
+  assert.deepEqual(room.autoStep({ ...options, month: 11 }), { advance: true, deadline: 240000, running: false });
+});
+
+test('残り時間は秒を切り上げ、負の数は 0 秒にする', () => {
+  for (const [ms, label] of [[83000, 'あと 1 分 23 秒'], [45000, 'あと 45 秒'], [200, 'あと 1 秒'], [-200, 'あと 0 秒']]) {
+    assert.equal(room.remaining(1000 + ms, 1000), label);
   }
 });

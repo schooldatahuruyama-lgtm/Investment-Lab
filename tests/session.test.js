@@ -375,8 +375,8 @@ test('コードの重複を試し直し、5 回重複したら失敗する', asy
   let count = 0;
   const created = await session.createRoom(f.teacher, { ...settings, random: () => count++ < 6 ? 0 : 0.5 });
   assert.notEqual(created.meta.code, f.meta.code);
-  assert.equal(created.meta.pace, 'student');
-  assert.equal(created.meta.month, created.meta.months);
+  assert.equal(created.meta.pace, 'teacher');
+  assert.equal(created.meta.month, 0);
   count = 0;
   await assert.rejects(session.createRoom(f.teacher, { ...settings, random: () => { count++; return 0; } }), { code: 'invalid' });
   assert.equal(count, 5 * 6);
@@ -653,9 +653,7 @@ test('別々の送信キューから同じ席に送っても、先の通信を�
 });
 
 test('先生が進めるルームの作成と月の更新', async () => {
-  const { teacher, a, meta: studentMeta } = await setup();
-  assert.equal(studentMeta.pace, 'student');
-  assert.equal(studentMeta.month, 12);
+  const { teacher, a } = await setup();
   const products = ['d_teiki'];
   const { room: id, meta } = await session.createRoom(teacher, {
     ...settings, pace: 'teacher', products, random: () => 0.5
@@ -663,8 +661,11 @@ test('先生が進めるルームの作成と月の更新', async () => {
   assert.equal(meta.pace, 'teacher');
   assert.equal(meta.month, 0);
   assert.deepEqual(meta.products, { d_teiki: true });
-  await assert.rejects(session.createRoom(teacher, { ...settings, pace: 'auto' }), { code: 'invalid' });
-  const results = await Promise.all([session.advanceTo(teacher, id, 1), session.advanceTo(teacher, id, 1)]);
+  await assert.rejects(session.advanceTo(teacher, id, 1, { cancelled: () => true }), { code: 'cancelled' });
+  assert.equal((await teacher.get(paths.meta(id))).month, 0);
+  const results = await Promise.all([
+    session.advanceTo(teacher, id, 1, { cancelled: () => false }), session.advanceTo(teacher, id, 1)
+  ]);
   assert.deepEqual(results.map(result => result.month), [1, 1]);
   assert.equal((await session.advanceTo(teacher, id, 0)).month, 1);
   for (const month of [13, 1.5, '2']) await assert.rejects(session.advanceTo(teacher, id, month), { code: 'invalid' });
@@ -752,7 +753,7 @@ test('使える商品を id の配列で指定し、全商品なら保存を省�
 });
 
 test('先生の2画面が同じメタデータから更新するとき、最新の月とニュースで判定し直す', async () => {
-  for (const scenario of ['different', 'duplicate', 'stale', 'full', 'advance']) {
+  for (const scenario of ['different', 'duplicate', 'stale', 'full', 'advance', 'cancelled']) {
     const { teacher } = await setup();
     const { room: id, meta } = await session.createRoom(teacher, {
       ...settings, pace: 'teacher', random: () => 0.5
@@ -784,7 +785,10 @@ test('先生の2画面が同じメタデータから更新するとき、最新�
       })
     };
 
-    if (scenario === 'advance') {
+    if (scenario === 'cancelled') {
+      await assert.rejects(session.advanceTo(firstTab, id, 1, { cancelled: () => !!competing }), { code: 'cancelled' });
+      assert.equal((await teacher.get(path)).month, 0);
+    } else if (scenario === 'advance') {
       assert.equal((await session.advanceTo(firstTab, id, 1)).month, 2);
     } else {
       const result = session.forceNews(firstTab, id, 0, ids[scenario === 'full' ? 3 : 0]);
@@ -821,4 +825,16 @@ test('最新の状態を返す前に同じ記録のメタデータを受け取�
   });
   assert.equal(received, true);
   assert.deepEqual(latest, state);
+});
+
+
+test('生徒と自動のルームも開始から作れ、知らない進め方は断る', async () => {
+  const { teacher } = await setup();
+  for (const [pace, random] of [['student', 0.25], ['auto', 0.5]]) {
+    const { room: id, meta } = await session.createRoom(teacher, { ...settings, pace, random: () => random });
+    assert.equal(meta.pace, pace);
+    assert.equal(meta.month, 0);
+    assert.equal((await session.advanceTo(teacher, id, 1)).month, 1);
+  }
+  await assert.rejects(session.createRoom(teacher, { ...settings, pace: 'unknown' }), { code: 'invalid' });
 });

@@ -261,8 +261,8 @@
     var uid = teacher(cloud);
     var now = time(options.now);
     var random = options.random || R.secureRandom;
-    var pace = options.pace === undefined ? 'student' : options.pace;
-    if (typeof options.name !== 'string' || (pace !== 'teacher' && pace !== 'student')) fail('invalid');
+    var pace = options.pace === undefined ? 'teacher' : options.pace;
+    if (typeof options.name !== 'string' || !['teacher', 'student', 'auto'].includes(pace)) fail('invalid');
     var products;
     if (options.products !== undefined) {
       var ids = R.productIds({});
@@ -304,9 +304,10 @@
     if (R.validateMeta(meta).length) fail('invalid');
   }
 
-  async function advanceTo(cloud, room, month) {
+  async function advanceTo(cloud, room, month, options) {
     var uid = teacher(cloud);
     return cloud.change(paths.meta(room), function (meta) {
+      if (options && options.cancelled && options.cancelled()) fail('cancelled');
       validateTeacherMeta(meta, uid);
       if (!Number.isInteger(month) || month > meta.months) fail('invalid');
       if (month <= meta.month) return undefined;

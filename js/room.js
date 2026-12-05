@@ -39,11 +39,34 @@
     return /^[0-9]+$/.test(digits) && no >= 1 && no <= 99 ? no : null;
   }
 
+  var AUTO_MINUTES = [1, 2, 3];
+  var AUTO_DEFAULT = 2;
+
+  function autoStep(options) {
+    if (!options.running || options.month >= options.months || !Number.isFinite(options.now) ||
+        !Number.isFinite(options.deadline) || !AUTO_MINUTES.includes(options.minutes)) {
+      return { advance: false, deadline: null, running: false };
+    }
+    if (options.now >= options.deadline) {
+      return {
+        advance: true, deadline: options.now + options.minutes * 60000,
+        running: options.month + 1 < options.months
+      };
+    }
+    return { advance: false, deadline: options.deadline, running: true };
+  }
+
+  function remaining(deadline, now) {
+    var seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+    var minutes = Math.floor(seconds / 60);
+    return 'あと ' + (minutes ? minutes + ' 分 ' : '') + seconds % 60 + ' 秒';
+  }
+
   function newMeta(options) {
     var meta = {
       owner: options.owner, name: options.name.trim(), code: options.code, seed: options.seed,
       months: options.months, cash: options.cash, pace: options.pace,
-      month: options.pace === 'student' ? options.months : 0,
+      month: 0,
       createdAt: options.now, expiresAt: options.keepUntil, closed: false
     };
     if (Number.isInteger(options.month) && options.month >= 0 && options.month <= options.months) {
@@ -186,6 +209,7 @@
   }
 
   var api = {
+    AUTO_MINUTES: AUTO_MINUTES, AUTO_DEFAULT: AUTO_DEFAULT, autoStep: autoStep, remaining: remaining,
     STATE_MAX: STATE_MAX, MAX_FORCED: market.MAX_FORCED,
     CODE_CHARS: CODE_CHARS, secureRandom: secureRandom, normalizeCode: normalizeCode, parseSeatNo: parseSeatNo,
     makeCode: function (random) { return randomText(CODE_CHARS, 6, random); },

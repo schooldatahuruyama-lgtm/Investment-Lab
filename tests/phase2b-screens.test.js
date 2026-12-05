@@ -228,3 +228,165 @@ test('先生の月の表示は開始、1か月目、最後の月を共通の書�
     });
   }
 });
+
+test('生徒が進められる上限は最後の月までのばせる', () => {
+  for (const [month, targets] of [[0, [1, 3, 36]], [34, [35, 36, 36]], [35, [36, 36, 36]], [36, [36, 36, 36]]]) {
+    assert.deepEqual(teacher.studentTargets(month, 36), targets);
+  }
+});
+
+test('商品を選択し、種類とリスクに合う表示を返す', () => {
+  const all = data.PRODUCTS.map(product => product.id);
+  assert.deepEqual(teacher.selectedProducts(all), all);
+  assert.deepEqual(teacher.selectedProducts(['d_teiki', 's_mirai']), ['s_mirai', 'd_teiki']);
+  assert.equal(teacher.selectedProducts([]), null);
+  assert.deepEqual(teacher.basicProducts(),
+    data.PRODUCTS.filter(product => ['stock', 'deposit'].includes(product.type)).map(product => product.id));
+  assert.deepEqual([1, 2, 3, 4, 5].map(teacher.riskText), [
+    '値動きがとても小さい', '値動きが小さい', '値動きはふつう', '値動きが大きい', '値動きがとても大きい'
+  ]);
+});
+
+function autoClock(advance, month = 0) {
+  let now = 0, tick = null, state, failure, visible = true;
+  let changes = 0;
+  const runner = teacher.createAutoRunner({
+    month, months: 12, now: () => now, advance, canTick: () => visible,
+    setInterval(callback, delay) {
+      assert.equal(delay, 1000);
+      assert.equal(tick, null);
+      tick = callback;
+      return 1;
+    },
+    clearInterval(id) {
+      assert.equal(id, 1);
+      tick = null;
+    },
+    onChange(next, error) { state = next; failure = error; changes++; }
+  });
+  return {
+    runner,
+    tickAt(time) { now = time; return tick?.(); },
+    callback: () => tick,
+    state: () => state,
+    changes: () => changes,
+    failure: () => failure,
+    hide() { visible = false; },
+    show() { visible = true; }
+  };
+}
+
+test('しめきりまで待ち、画面に戻ったら 1 か月だけ送る。送信中は重ねない', async () => {
+  const sent = [];
+  let complete;
+  const clock = autoClock(month => {
+    sent.push(month);
+    return new Promise(resolve => { complete = resolve; });
+  });
+  clock.runner.start(2);
+  await clock.tickAt(119999);
+  assert.deepEqual(sent, []);
+  clock.hide();
+  await clock.tickAt(120000);
+  assert.deepEqual(sent, []);
+  clock.show();
+  const pending = clock.tickAt(600000);
+  assert.equal(clock.state().countdown, '月を進めています…');
+  const changes = clock.changes();
+  await clock.tickAt(601000);
+  assert.equal(clock.changes(), changes + 1);
+  assert.equal(clock.state().countdown, '月を進めています…');
+  await clock.runner.advanceNow();
+  assert.deepEqual(sent, [1]);
+  complete({ month: 1 });
+  await pending;
+  assert.equal(clock.state().countdown, 'あと 1 分 59 秒');
+  clock.runner.update(1);
+  assert.equal(clock.state().minutes, 2);
+  assert.equal(clock.state().deadline, 720000);
+});
+
+test('自動進行は送信失敗と最後の月で止まる', async () => {
+  const error = Object.assign(new Error('network'), { code: 'network' });
+  const failed = autoClock(async () => { throw error; });
+  failed.runner.start(1);
+  await failed.tickAt(60000);
+  assert.equal(failed.state().running, false);
+  assert.equal(failed.callback(), null);
+  assert.equal(failed.failure(), error);
+
+  const final = autoClock(async month => ({ month }), 11);
+  final.runner.start(1);
+  await final.tickAt(60000);
+  assert.equal(final.state().finished, true);
+  assert.equal(final.callback(), null);
+});
+
+test('止める操作と画面からの退出はタイマーを解除する', async () => {
+  const sent = [];
+  const clock = autoClock(async month => { sent.push(month); return { month }; });
+  clock.runner.start(1);
+  const delayedTick = clock.callback();
+  clock.runner.stop();
+  assert.equal(clock.callback(), null);
+  assert.equal(clock.state().running, false);
+  clock.runner.start(1);
+  clock.runner.dispose();
+  assert.equal(clock.callback(), null);
+  await clock.tickAt(60000);
+  await delayedTick();
+  await clock.runner.advanceNow();
+  assert.deepEqual(sent, []);
+});
+
+test('今すぐ進めたときは自動進行のしめきりを数え直す', async () => {
+  const sent = [];
+  const clock = autoClock(async month => { sent.push(month); return { month }; });
+  clock.runner.start(1);
+  await clock.tickAt(30000);
+  await clock.runner.advanceNow();
+  assert.deepEqual(sent, [1]);
+  assert.equal(clock.state().deadline, 90000);
+  await clock.tickAt(60000);
+  assert.deepEqual(sent, [1]);
+  await clock.tickAt(90000);
+  assert.deepEqual(sent, [1, 2]);
+});
+
+test('送信待ちの自動進行は、停止・退出・タイマー解除で中止し、エラーを知らせない', async () => {
+  for (const end of [runner => runner.stop(), runner => runner.dispose(), runner => runner.update(12)]) {
+    let cancelled, finish;
+    const clock = autoClock((month, options) => {
+      cancelled = options.cancelled;
+      return new Promise((resolve, reject) => {
+        finish = () => cancelled() ? reject({ code: 'cancelled' }) : resolve({ month });
+      });
+    });
+    clock.runner.start(1);
+    const pending = clock.tickAt(60000);
+    assert.equal(cancelled(), false);
+    end(clock.runner);
+    assert.equal(cancelled(), true);
+    finish();
+    await pending;
+    assert.equal(clock.failure(), undefined);
+  }
+});
+
+test('自動進行中の今すぐ操作も送信中を表示し、停止や退出後も続ける', async () => {
+  for (const end of [runner => runner.stop(), runner => runner.dispose()]) {
+    let complete;
+    const clock = autoClock((month, options) => {
+      assert.equal(options, undefined);
+      return new Promise(resolve => { complete = () => resolve({ month }); });
+    });
+    clock.runner.start(1);
+    const pending = clock.runner.advanceNow();
+    await clock.tickAt(1000);
+    assert.equal(clock.state().countdown, '月を進めています…');
+    end(clock.runner);
+    complete();
+    await pending;
+    assert.equal(clock.failure(), undefined);
+  }
+});

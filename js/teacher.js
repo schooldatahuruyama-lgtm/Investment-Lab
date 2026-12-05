@@ -6,8 +6,11 @@
   var MK = node ? require('./market.js') : root.InvestLab.market;
   var R = node ? require('./room.js') : root.InvestLab.room;
   var F = node ? require('./format.js') : root.InvestLab.format;
+  var RISK = ['', '値動きがとても小さい', '値動きが小さい', '値動きはふつう', '値動きが大きい', '値動きがとても大きい'];
   var api = { _test: { roomControls: roomControls, newsOptions: newsOptions, newsMessage: newsMessage,
-    newsSelection: newsSelection, roomMonthText: roomMonthText } };
+    newsSelection: newsSelection, roomMonthText: roomMonthText, studentTargets: studentTargets,
+    selectedProducts: selectedProducts, basicProducts: basicProducts, riskText: riskText,
+    createAutoRunner: createAutoRunner } };
   if (node) module.exports = api;
   else root.InvestLab.teacher = api;
   if (typeof document === 'undefined') return;
@@ -128,6 +131,91 @@
     return { student: student, finished: finished, full: (forced[meta.month] || []).length >= MK.MAX_FORCED };
   }
 
+  function studentTargets(month, months) {
+    return [Math.min(month + 1, months), Math.min(month + 3, months), months];
+  }
+
+  function selectedProducts(ids) {
+    var selected = D.PRODUCTS.filter(function (product) { return ids.includes(product.id); })
+      .map(function (product) { return product.id; });
+    return selected.length ? selected : null;
+  }
+
+  function basicProducts() {
+    return D.PRODUCTS.filter(function (product) {
+      return product.type === 'stock' || product.type === 'deposit';
+    }).map(function (product) { return product.id; });
+  }
+
+  function riskText(risk) { return RISK[risk]; }
+
+  function createAutoRunner(options) {
+    var month = options.month, months = options.months;
+    var minutes = R.AUTO_DEFAULT;
+    var timer = null, deadline = null, busy = false, disposed = false;
+
+    function notify(failure) {
+      if (!disposed) options.onChange({ running: timer !== null, deadline: deadline, minutes: minutes,
+        countdown: timer === null ? '' : (busy ? '月を進めています…' : R.remaining(deadline, options.now())),
+        busy: busy, finished: month >= months }, failure);
+    }
+
+    function clear() {
+      if (timer !== null) options.clearInterval(timer);
+      timer = null;
+      deadline = null;
+    }
+
+    async function send(nextDeadline, advanceOptions) {
+      if (disposed || busy || month >= months) return;
+      var target = month + 1;
+      busy = true;
+      notify();
+      var failure;
+      try {
+        var next = await options.advance(target, advanceOptions);
+        month = Math.max(month, next.month);
+        if (month >= months) clear();
+        else if (timer !== null) deadline = nextDeadline ?? options.now() + minutes * 60000;
+      } catch (error) {
+        clear();
+        if (error.code !== 'cancelled') failure = error;
+      } finally {
+        busy = false;
+        notify(failure);
+      }
+    }
+
+    function tick() {
+      if (disposed || timer === null) return;
+      if (busy) return notify();
+      if (options.canTick && !options.canTick()) return;
+      var step = R.autoStep({ running: true, deadline: deadline, now: options.now(),
+        month: month, months: months, minutes: minutes });
+      if (step.advance) return send(step.deadline, { cancelled: function () { return timer === null; } });
+      if (!step.running) clear();
+      notify();
+    }
+
+    return {
+      start: function (speed) {
+        if (disposed || timer !== null || busy || month >= months || !R.AUTO_MINUTES.includes(speed)) return;
+        minutes = speed;
+        deadline = options.now() + minutes * 60000;
+        timer = options.setInterval(tick, 1000);
+        notify();
+      },
+      stop: function () { clear(); notify(); },
+      dispose: function () { disposed = true; clear(); },
+      update: function (nextMonth) {
+        month = Math.max(month, nextMonth);
+        if (month >= months) clear();
+        notify();
+      },
+      advanceNow: function () { return send(null); }
+    };
+  }
+
   function show(kids) {
     app.replaceChildren(
       h('header', { class: 'topbar' }, [
@@ -198,6 +286,37 @@
     ]);
   }
 
+  function productChoices() {
+    var inputs = [];
+    var plain = 'border:0;padding:0;margin:0;min-width:0';
+    var groups = D.TYPES.map(function (type) {
+      var products = D.PRODUCTS.filter(function (product) { return product.type === type.id; });
+      return h('fieldset', { style: plain }, [
+        h('legend', { class: 'group-label', text: type.name }),
+        h('div', { class: 'checks' }, products.map(function (product) {
+          var input = h('input', { type: 'checkbox', name: 'products', value: product.id, checked: true });
+          inputs.push(input);
+          return h('label', { class: 'check' }, [input, h('span', {}, [h('span', {}, [
+            h('span', { text: product.name }), h('small', { text: riskText(product.risk) })
+          ])])]);
+        }))
+      ]);
+    });
+
+    function selectProducts(ids) {
+      inputs.forEach(function (input) { input.checked = ids.includes(input.value); });
+    }
+
+    return h('fieldset', { style: plain }, [
+      h('legend', { class: 'field-label', text: '使える商品' }),
+      h('p', { class: 'hint', text: 'チェックを外した商品は、生徒の画面に出ません。ルームを作ったあとは変えられません。' }),
+      h('div', { class: 'btn-row', style: 'margin:8px 0' }, [
+        button('btn', 'すべてえらぶ', function () { selectProducts(R.productIds({})); }),
+        button('btn', '株式と預貯金だけ', function () { selectProducts(basicProducts()); })
+      ])
+    ].concat(groups));
+  }
+
   function createForm() {
     var name = h('input', { class: 'input', name: 'name', maxlength: 30, required: true });
     var error = errorBox();
@@ -210,7 +329,8 @@
       }), C.DEFAULT_PERIOD),
       choices('cash', 'はじめの資金', C.CASHES.map(function (cash) { return [cash, F.cashLabel(cash)]; }), C.DEFAULT_CASH),
       choices('pace', '月の進め方', [['teacher', '先生が進める', '全員が同じ月'],
-        ['student', '生徒が進める', '最後まで自分で']], 'teacher'),
+        ['student', '生徒が進める', '先生が決めた月まで'], ['auto', '自動で進む', '決めた分ごと']], 'teacher'),
+      productChoices(),
       choices('keep', '記録を残す期間', [['1m', '1 か月'], ['3m', '3 か月'], ['year', '年度末まで', '3月31日']], 'year'),
       error, submit
     ]);
@@ -224,13 +344,19 @@
         name.focus();
         return;
       }
+      var products = selectedProducts(fields.getAll('products'));
+      if (!products) {
+        showError(error, '商品を 1 つ以上えらんでください。');
+        form.querySelector('input[name="products"]').focus();
+        return;
+      }
       submit.disabled = true;
       showError(error, '');
       var version = routeVersion;
       try {
         var created = await S.createRoom(cloud, {
           name: roomName, months: Number(fields.get('months')), cash: Number(fields.get('cash')),
-          pace: fields.get('pace'), keep: fields.get('keep')
+          pace: fields.get('pace'), products: products, keep: fields.get('keep')
         });
         if (version === routeVersion) location.hash = '#room/' + created.room;
       } catch (failure) {
@@ -316,38 +442,103 @@
   }
 
   function roomActions(room, meta) {
-    var advancing = false, forcing = false;
-    var controls, current;
+    var advancing = false, forcing = false, removing = false;
+    var controls, current, autoState;
+    var student = meta.pace === 'student', automatic = meta.pace === 'auto';
     var advanceError = errorBox(), newsError = errorBox();
     var month = h('div', { class: 'stat-value num' });
     var count = h('div', { class: 'stat-value num' });
-    var advance = button('btn btn-primary btn-big', '全員を次の月へ進める', async function () {
-      if (advance.disabled) return;
+    var stats = h('div', { class: 'stats', style: 'margin-top:0' }, [
+      h('div', {}, [h('div', { class: 'stat-label', text: student ? '生徒が進められるのは' : '今の月' }), month]),
+      h('div', {}, [h('div', { class: 'stat-label', text: '参加' }), count])
+    ]);
+    var lastMonth = h('p', { class: 'hint', text: student ? '最後の月まで進められます。' : '最後の月まで進みました。' });
+
+    async function advanceMonth(target) {
       advancing = true;
       updateButtons();
       showError(advanceError, '');
       try {
-        await S.advanceTo(cloud, room, current.month + 1);
+        await S.advanceTo(cloud, room, target);
       } catch (failure) {
         showError(advanceError, message(failure));
       } finally {
         advancing = false;
         updateButtons();
       }
+    }
+
+    var advance = button(automatic ? 'btn' : 'btn btn-primary btn-big',
+      automatic ? '今すぐ、全員を次の月へ進める' : '全員を次の月へ進める', function () {
+        if (advance.disabled) return;
+        if (automatic) {
+          showError(advanceError, '');
+          return runner.advanceNow();
+        }
+        return advanceMonth(current.month + 1);
+      });
+    var limits = ['1 か月のばす', '3 か月のばす', '最後までにする'].map(function (label, index) {
+      var limit = button(index === 0 ? 'btn btn-primary' : 'btn', label, function () {
+        if (!limit.disabled) return advanceMonth(studentTargets(current.month, current.months)[index]);
+      });
+      return limit;
     });
-    var lastMonth = h('p', { class: 'hint', text: '最後の月まで進みました。' });
-    var teacherPace = card('月を進める', '先生が進める', [
-      h('div', { class: 'stats', style: 'margin-top:0' }, [
-        h('div', {}, [h('div', { class: 'stat-label', text: '今の月' }), month]),
-        h('div', {}, [h('div', { class: 'stat-label', text: '参加' }), count])
-      ]),
-      advance, lastMonth,
-      h('p', { class: 'hint', text: '進めた月は、もどせません。生徒の画面は数秒で新しい月になります。' }),
-      advanceError
-    ]);
-    var studentPace = card('月の進め方', '生徒が進める', [
-      h('p', { text: '生徒が自分で、最後の月まで進めます。' })
-    ]);
+
+    var paceLabel = student ? '生徒が進める' : automatic ? '自動で進む' : '先生が進める';
+    var pace = card('月を進める', paceLabel, [stats]);
+    pace.style.cssText = 'display:grid;gap:12px;align-content:start';
+    var runner;
+    if (automatic) {
+      var speed = choices('speed', '進む速さ', R.AUTO_MINUTES.map(function (minutes) {
+        return [minutes, minutes + ' 分ごと'];
+      }), R.AUTO_DEFAULT);
+      var timer = h('div', { class: 'timer num' });
+      var countdown = h('div', { hidden: true }, [
+        h('div', { class: 'stat-label', text: '次の月まで' }), timer
+      ]);
+      var status = h('div', { role: 'status' });
+      var toggle = button('btn btn-primary btn-big', '自動で進めるのをはじめる', function () {
+        if (autoState && autoState.running) {
+          runner.stop();
+          status.textContent = '止めました。';
+        } else {
+          showError(advanceError, '');
+          runner.start(Number(speed.querySelector('input:checked').value));
+          status.textContent = '自動で進めています。';
+        }
+      });
+      toggle.style.flex = '1';
+      pace.append(speed, countdown, h('div', {}, [h('div', { class: 'btn-row' }, [toggle]), status]), advance);
+      runner = createAutoRunner({
+        month: meta.month, months: meta.months, now: Date.now,
+        setInterval: root.setInterval.bind(root), clearInterval: root.clearInterval.bind(root),
+        canTick: function () { return !document.hidden && location.hash === '#room/' + room; },
+        advance: function (target, options) {
+          showError(advanceError, '');
+          return S.advanceTo(cloud, room, target, options && {
+            cancelled: function () { return options.cancelled() || location.hash !== '#room/' + room; }
+          });
+        },
+        onChange: function (state, failure) {
+          autoState = state;
+          if (failure) showError(advanceError, message(failure));
+          pace.querySelector('h2 small').textContent = state.running ? '自動で進む（' + state.minutes + ' 分ごと）' : paceLabel;
+          speed.hidden = state.running;
+          countdown.hidden = !state.running;
+          if (state.running) timer.textContent = state.countdown;
+          toggle.textContent = state.running ? '止める' : '自動で進めるのをはじめる';
+          toggle.disabled = !current || removing || state.finished || (!state.running && state.busy);
+          lastMonth.hidden = !state.finished;
+          updateButtons();
+        }
+      });
+    } else {
+      pace.append(student ? h('div', { class: 'btn-row' }, limits) : advance);
+    }
+    pace.append(lastMonth, h('p', { class: 'hint', text: student
+      ? '生徒は、ここで決めた月まで自分のペースで進めます。のばした月は、もどせません。'
+      : automatic ? 'この画面を開いている間だけ進みます。画面を閉じる・ほかのページへ移ると止まります。進めた月は、もどせません。'
+        : '進めた月は、もどせません。生徒の画面は数秒で新しい月になります。' }), advanceError);
     var select = h('select', { class: 'input', style: 'flex:1;min-width:14em', 'aria-label': '起こすニュース' },
       newsOptions([]).map(function (option) { return h('option', option); }));
     select.addEventListener('change', updateButtons);
@@ -377,7 +568,9 @@
     var newsCard = h('div', {}, [newsForm, newsFinished]);
 
     function updateButtons() {
-      advance.disabled = !current || controls.finished || advancing;
+      var blocked = !current || controls.finished || advancing || (automatic && removing);
+      advance.disabled = blocked || !!(autoState && (autoState.busy || autoState.finished));
+      limits.forEach(function (limit) { limit.disabled = blocked; });
       var selected = select.options[select.selectedIndex];
       force.disabled = !current || controls.finished || controls.full || forcing || !selected || selected.disabled;
     }
@@ -389,10 +582,6 @@
         current = next;
         if (next) {
           controls = roomControls(next);
-          teacherPace.hidden = controls.student;
-          studentPace.hidden = !controls.student;
-          teacherPace.style.cssText = controls.student ? '' : 'display:grid;gap:12px;align-content:start';
-          newsCard.hidden = controls.student;
           newsForm.hidden = controls.finished;
           newsForm.style.cssText = controls.finished ? '' : 'display:grid;gap:12px';
           newsFinished.hidden = !controls.finished;
@@ -401,7 +590,7 @@
           var labels = roomMonthText(next);
           month.textContent = labels.progress;
           if (oldMonth !== next.month) showError(newsError, '');
-          if (!controls.student && !controls.finished) {
+          if (!controls.finished) {
             timing.textContent = labels.timing;
             var market = MK.generateMarket(next.seed, next.months, R.marketOptions(next));
             var news = MK.newsAt(market, next.month);
@@ -411,16 +600,27 @@
             select.selectedIndex = selected;
             unavailable.hidden = selected !== -1;
             var titles = news.map(function (item) { return item.title; }).join(' / ');
-            existing.textContent = 'ニュースのとおりに動くとはかぎりません。今月すでに出ているニュース: ' + (titles || 'なし');
+            existing.textContent = 'ニュースのとおりに動くとはかぎりません。今月すでに出ているニュース: ' + (titles || 'なし') +
+              (student ? '。まだその月に来ていない生徒には、その月に来たときに出ます。' : '');
           }
         }
+      }
+      if (runner) {
+        if (next) runner.update(next.month);
+        else runner.stop();
       }
       updateButtons();
     }
 
     update(meta, 0);
     return {
-      pace: h('div', {}, [teacherPace, studentPace]), news: newsCard, update: update
+      pace: h('div', {}, [pace]), news: newsCard, update: update,
+      dispose: function () { if (runner) runner.dispose(); },
+      setRemoving: function (value) {
+        removing = value;
+        if (runner) runner.stop();
+        updateButtons();
+      }
     };
   }
 
@@ -441,12 +641,14 @@
     var remove = button('btn btn-sell', 'このルームを消す', async function () {
       if (!root.confirm('消すと、このルームの生徒の記録はすべて消え、もとにもどせません。消しますか？')) return;
       remove.disabled = true;
+      actions.setRemoving(true);
       try {
         await S.deleteRoom(cloud, room);
         if (version === routeVersion) location.hash = '#rooms';
       } catch (failure) {
         showError(error, message(failure));
         remove.disabled = false;
+        actions.setRemoving(false);
       }
     });
     show([title, expired, h('div', { class: 'grid-2' }, [h('section', { class: 'card code-box' }, [
@@ -454,7 +656,7 @@
       h('p', { class: 'hint', text: '生徒は、このコードと出席番号を入れて参加します。' })
     ]), actions.pace]), actions.news, card('参加の状況', '番号をおすと、その生徒の記録を見られます', [seats]),
     card('ルームを消す', null, [error, removeHint, remove])]);
-    stopWatching = S.watchRoom(cloud, room, function (value) {
+    var unwatch = S.watchRoom(cloud, room, function (value) {
       if (version !== routeVersion) return;
       actions.update(value.meta, Object.keys(value.seats).length);
       if (!value.meta) {
@@ -475,6 +677,10 @@
     }, function (failure) {
       if (version === routeVersion) showError(error, message(failure));
     });
+    stopWatching = function () {
+      actions.dispose();
+      unwatch();
+    };
   }
 
   function chartBox(draw) {
