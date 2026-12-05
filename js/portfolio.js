@@ -6,10 +6,12 @@
   var data = node ? require('./data.js') : root.InvestLab.data;
   var marketLib = node ? require('./market.js') : root.InvestLab.market;
 
+  var life = node ? require('./life.js') : root.InvestLab.life;
+
   function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
 
   function newGame(opts) {
-    return {
+    var state = {
       v: 1,
       seed: opts.seed >>> 0,
       months: opts.months,
@@ -22,6 +24,11 @@
       tutorialDone: false,
       finished: false
     };
+    if (life.isLife(opts)) {
+      state.mode = opts.mode;
+      state.life = { style: opts.style || config.LIFE.DEFAULT_STYLE, plan: [], debt: 0, taxPaid: 0, ledger: [] };
+    }
+    return state;
   }
 
   // 数量の文字を数にする。全角数字とカンマを受ける。だめなら null。
@@ -81,6 +88,8 @@
     if (cost > state.cash) return { ok: false, error: 'cash' };
     var holding = state.holdings[order.productId];
     if (holding && holding.qty + order.qty > config.MAX_QTY) return { ok: false, error: 'qty' };
+    if (life.isLife(state) && ((holding ? holding.cost : 0) + cost > config.MAX_MONEY ||
+        valuation(state, market).total > config.MAX_MONEY)) return { ok: false, error: 'money' };
     var next = clone(state);
     var h = next.holdings[order.productId] || { qty: 0, cost: 0 };
     h.cost += cost;
@@ -109,6 +118,18 @@
     }
     next.cash += price * order.qty;
     record(next, 'sell', order, price);
+    if (life.isLife(state)) {
+      // 取得代金を丸めず、大きな金額でも整数のまま税額を切り捨てる。
+      var heldQty = BigInt(h.qty);
+      var gain = (BigInt(price || 0) * heldQty - BigInt(h.cost)) * BigInt(order.qty);
+      var tax = gain > 0n ? Number(gain * BigInt(config.LIFE.GAIN_TAX_PCT) / (100n * heldQty)) : 0;
+      next.cash -= tax;
+      next.life.saleTax = (next.life.saleTax || 0) + tax;
+      if (next.life.saleTax > config.MAX_MONEY || valuation(next, market).total > config.MAX_MONEY) {
+        return { ok: false, error: 'money' };
+      }
+      next.trades[next.trades.length - 1].tax = tax;
+    }
     return { ok: true, state: next };
   }
 
@@ -146,7 +167,7 @@
     });
     var maxItem = null;
     items.forEach(function (it) { if (!maxItem || it.value > maxItem.value) maxItem = it; });
-    return {
+    var value = {
       total: total,
       cash: state.cash,
       cashShare: total > 0 ? state.cash / total : 0,
@@ -157,16 +178,22 @@
       maxShare: maxItem && total > 0 ? maxItem.value / total : 0,
       maxProductId: maxItem ? maxItem.productId : null
     };
+    if (life.isLife(state)) {
+      value.debt = state.life.debt;
+      value.netWorth = total - value.debt;
+    }
+    return value;
   }
 
   // 月を 1 つ進める。最後の月に着いたら終了にする。
-  function advance(state, market) {
+  function advance(state, market, options) {
     if (state.finished || state.month >= state.months) {
       if (state.finished) return state;
       var done = clone(state);
       done.finished = true;
       return done;
     }
+    if (life.isLife(state)) return life.step(state, market, null, options && options.allowed);
     var next = clone(state);
     next.month += 1;
     next.assetHistory[next.month] = valuation(next, market).total;

@@ -36,7 +36,7 @@
         "meta": {
           ".read": "auth != null",
           ".write": "auth != null && newData.exists() && newData.child('owner').val() === auth.uid && ((!data.exists() && root.child('teachers').child(auth.uid).val() === true && $room.matches(/^[A-Za-z0-9]{20}$/)) || data.child('owner').val() === auth.uid)",
-          ".validate": "newData.hasChildren(['owner', 'name', 'code', 'seed', 'months', 'cash', 'pace', 'month', 'createdAt', 'expiresAt']) && (!data.exists() || (newData.child('code').val() === data.child('code').val() && newData.child('seed').val() === data.child('seed').val() && newData.child('months').val() === data.child('months').val() && newData.child('cash').val() === data.child('cash').val() && newData.child('month').val() >= data.child('month').val()))",
+          ".validate": "newData.hasChildren(['owner', 'name', 'code', 'seed', 'months', 'cash', 'pace', 'month', 'createdAt', 'expiresAt']) && (!data.exists() || (newData.child('code').val() === data.child('code').val() && newData.child('seed').val() === data.child('seed').val() && newData.child('months').val() === data.child('months').val() && newData.child('cash').val() === data.child('cash').val() && newData.child('mode').val() === data.child('mode').val() && newData.child('month').val() >= data.child('month').val()))",
           "owner": {
             ".validate": "newData.isString()"
           },
@@ -60,6 +60,9 @@
           },
           "month": {
             ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= newData.parent().child('months').val()"
+          },
+          "mode": {
+            ".validate": "newData.val() === 'saving' || newData.val() === 'life'"
           },
           "products": {
             "$id": {

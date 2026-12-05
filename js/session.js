@@ -2,6 +2,8 @@
 (function (root) {
   'use strict';
   var node = typeof module !== 'undefined' && module.exports;
+  var config = node ? require('./config.js') : root.InvestLab.config;
+  var life = node ? require('./life.js') : root.InvestLab.life;
   var R = node ? require('./room.js') : root.InvestLab.room;
   var MK = node ? require('./market.js') : root.InvestLab.market;
   var paths = R.paths;
@@ -20,7 +22,7 @@
   }
 
   function sameRoomMeta(a, b) {
-    return ['owner', 'code', 'seed', 'months', 'cash', 'createdAt'].every(function (field) {
+    return ['owner', 'code', 'seed', 'months', 'cash', 'createdAt', 'mode'].every(function (field) {
       return a[field] === b[field];
     });
   }
@@ -67,11 +69,20 @@
     var meta = await cloud.get(paths.meta(room));
     if (!meta) fail('code');
     if (meta.closed || meta.expiresAt < time(options.now)) fail('closed');
+    function validateStyle() {
+      if (life.isLife(meta)) {
+        var style = options.style;
+        if (!life.style(style === undefined ? config.LIFE.DEFAULT_STYLE : style)) fail('invalid');
+      }
+    }
     var remote;
     try {
       var seat = await cloud.get(paths.seat(room, no));
       if (seat && seat !== user.uid) fail('taken');
-      if (!seat) await cloud.set(paths.seat(room, no), user.uid);
+      if (!seat) {
+        if (!localRecord(options.storage, room, no, meta)) validateStyle();
+        await cloud.set(paths.seat(room, no), user.uid);
+      }
       remote = await cloud.get(paths.student(room, no));
     } catch (error) {
       if (error.code === 'permission') fail('taken');
@@ -84,7 +95,8 @@
     var serverRecord = server.state ? { state: server.state, updatedAt: remote.updatedAt } : null;
     var useLocal = local && R.choose(local, serverRecord) === 'local';
     if (useLocal) meta = R.newerMeta(meta, local.meta);
-    var state = useLocal ? local.state : server.state || R.newState(meta);
+    if (seat && !local && !server.state) validateStyle();
+    var state = useLocal ? local.state : server.state || R.newState(meta, life.isLife(meta) ? options : undefined);
     var pending = !!(useLocal && (local.pending || server.broken || (!serverRecord && local.syncedAt !== null)));
     var syncedAt = useLocal ? local.syncedAt : serverRecord ? serverRecord.updatedAt : null;
     var saved = writeRecord(options.storage, room, no, { meta: meta, state: state, pending: pending, syncedAt: syncedAt });
@@ -263,6 +275,7 @@
     var random = options.random || R.secureRandom;
     var pace = options.pace === undefined ? 'teacher' : options.pace;
     if (typeof options.name !== 'string' || !['teacher', 'student', 'auto'].includes(pace)) fail('invalid');
+    if (options.mode !== undefined && !config.MODES.includes(options.mode)) fail('invalid');
     var products;
     if (options.products !== undefined) {
       var ids = R.productIds({});
@@ -280,7 +293,7 @@
       if (await cloud.get(paths.meta(room))) continue;
       var meta = R.newMeta({
         owner: uid, name: options.name, code: code, seed: Math.floor(random() * 4294967296),
-        months: options.months, cash: options.cash, pace: pace, products: products,
+        months: options.months, cash: options.cash, pace: pace, products: products, mode: options.mode,
         now: now, keepUntil: keepUntil(options.keep, now)
       });
       if (R.validateMeta(meta).length) fail('invalid');
@@ -292,7 +305,10 @@
         await cloud.update(updates);
         return { room: room, meta: meta };
       } catch (error) {
-        if (error.code !== 'permission' || !await cloud.get(paths.code(code))) throw error;
+        if (error.code !== 'permission') throw error;
+        if (await cloud.get(paths.code(code))) continue;
+        if (meta.mode) error.message = 'ルームを作れませんでした。先生の権限と Firebase の決まりを確認してください。';
+        throw error;
       }
     }
     fail('invalid');

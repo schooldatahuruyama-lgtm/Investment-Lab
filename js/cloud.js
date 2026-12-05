@@ -142,9 +142,10 @@
 
   function validMeta(value, old) {
     var required = ['owner', 'name', 'code', 'seed', 'months', 'cash', 'pace', 'month', 'createdAt', 'expiresAt'];
-    if (!fields(value, required, ['products', 'forced', 'closed']) ||
+    if (!fields(value, required, ['products', 'forced', 'closed', 'mode']) ||
         room.validateMeta(output(value)).some(function (error) { return error !== 'forced'; })) return false;
-    if (old && (value.month < old.month || ['code', 'seed', 'months', 'cash'].some(function (key) {
+    if (own(value, 'mode') && !['saving', 'life'].includes(value.mode)) return false;
+    if (old && (value.month < old.month || ['code', 'seed', 'months', 'cash', 'mode'].some(function (key) {
       return value[key] !== old[key];
     }))) return false;
     if (!own(value, 'forced')) return true;

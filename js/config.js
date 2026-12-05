@@ -21,6 +21,26 @@
     MAX_MONEY: 1e12,                 // 保存する金額の上限（円）
     MAX_QTY: 10000000,                // 1 回の数量の上限
     CONCENTRATION_WARN: 0.6,          // 1 商品がこの割合をこえたら知らせる
+    MODES: ['invest', 'saving', 'life'],
+    LIFE: {
+      SALARY: 240000, RAISE_PCT: 3, RAISE_EVERY: 12, TAX_RATE: 0.075, INSURANCE_RATE: 0.145,
+      BONUS_EVERY: 6, DEBT_RATE: 0.15, GAIN_TAX_PCT: 20, EMERGENCY_MONTHS: 3, PLAN_MAX: 5, PLAN_QTY_MAX: 1000,
+      STYLES: [
+        { id: 'low', label: 'つつましく', living: 130000, parts: { rent: 55000, food: 35000, utility: 18000, other: 22000 } },
+        { id: 'mid', label: 'ふつう', living: 150000, parts: { rent: 60000, food: 42000, utility: 20000, other: 28000 } },
+        { id: 'high', label: 'ゆとり', living: 175000, parts: { rent: 70000, food: 50000, utility: 22000, other: 33000 } }
+      ],
+      DEFAULT_STYLE: 'mid',
+      EVENTS: [
+        { id: 'sick', title: '病気で通院した', body: '体調をくずして、しばらく病院に通いました。', p: 0.03, cost: [20000, 60000] },
+        { id: 'appliance', title: '冷蔵庫がこわれた', body: '買いかえることにしました。', p: 0.02, cost: [60000, 120000] },
+        { id: 'ceremony', title: '友人の結婚式に出た', body: 'お祝いと交通費がかかりました。', p: 0.04, cost: [30000, 50000] },
+        { id: 'phone', title: 'スマホを買いかえた', body: '古いスマホが使えなくなりました。', p: 0.02, cost: [60000, 100000] },
+        { id: 'move', title: '引っこしをした', body: '仕事の都合で、住む場所が変わりました。', p: 0.008, cost: [150000, 250000] },
+        { id: 'gift', title: 'お祝いをもらった', body: '家族から、お祝いのお金をもらいました。', p: 0.02, gain: [30000, 50000] },
+        { id: 'jobloss', title: '仕事を失った', body: '会社の業績が悪くなり、仕事を失いました。次の仕事が決まるまでの 3 か月、給付金で収入はふだんの 60% になります。', p: 0.01, incomeFactor: 0.6, months: 3, once: true }
+      ]
+    },
     ASSESS: {
       knowledgeTypesA: 3, knowledgeTypesB: 2,
       analysisA: 2, analysisB: 1, analysisWindow: 3,

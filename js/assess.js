@@ -22,16 +22,21 @@
   function written(text) { return typeof text === 'string' && text.trim() !== ''; }
 
   function reference(state, value) {
-    return {
+    var ref = {
       total: value.total, returnPct: value.returnPct, trades: state.trades.length,
-      reflections: state.trades.filter(function (trade) { return written(trade.reflection); }).length
+      reflections: state.trades.filter(function (trade) { return !trade.auto && written(trade.reflection); }).length
     };
+    if (value.debt !== undefined) {
+      ref.debt = value.debt;
+      ref.netWorth = value.netWorth;
+    }
+    return ref;
   }
 
   function evaluate(state, market) {
-    var trades = state.trades;
+    var trades = state.trades.filter(function (trade) { return !trade.auto; });
     var n = trades.length;
-    var types = new Set(trades.map(function (trade) { return D.product(trade.productId).type; })).size;
+    var types = new Set(state.trades.map(function (trade) { return D.product(trade.productId).type; })).size;
     var kinds = new Set(trades.flatMap(function (trade) { return trade.reasons; })).size;
     var noted = trades.filter(function (trade) { return written(trade.note); }).length;
     var news = trades.filter(function (trade) { return trade.reasons.includes('news'); });
@@ -55,7 +60,7 @@
     var tutorial = state.tutorialDone ? '終えたか、とばした' : 'まだ';
     var results = [
       [level(types >= C.knowledgeTypesA, types >= C.knowledgeTypesB),
-        (n ? '売買した商品の種類: ' + types + ' 種類' : 'まだ取引がありません') + '（チュートリアル: ' + tutorial + '）'],
+        (state.trades.length ? '売買した商品の種類: ' + types + ' 種類' : 'まだ取引がありません') + '（チュートリアル: ' + tutorial + '）'],
       [level(hit >= C.analysisA, hit >= C.analysisB),
         news.length ? '「経済ニュースを参考にした」取引 ' + news.length + ' 件のうち、関係するニュースが出ていたもの: ' + hit + ' 件'
           : '「経済ニュースを参考にした」取引は、まだありません'],
@@ -66,14 +71,15 @@
         held >= C.diversifyHeldB && value.maxShare <= C.diversifyMaxB),
         held ? '持っている商品: ' + held + ' つ・いちばん大きい商品の割合: ' + percent(value.maxShare)
           : '商品を持っていません'],
-      [level(n > 0 && safe >= C.riskSafeA && hot <= C.riskHotA,
-        n > 0 && safe >= C.riskSafeB && hot <= C.riskHotB),
-        n ? '現金・預貯金・債券の割合: ' + percent(safe) + '・値動きがとても大きい商品の割合: ' + percent(hot)
+      [level(state.trades.length > 0 && safe >= C.riskSafeA && hot <= C.riskHotA,
+        state.trades.length > 0 && safe >= C.riskSafeB && hot <= C.riskHotB),
+        state.trades.length ? '現金・預貯金・債券の割合: ' + percent(safe) + '・値動きがとても大きい商品の割合: ' + percent(hot)
           : 'まだ取引がありません'],
       [level(done >= C.reflectCountA && done / old.length >= C.reflectRatioA, done >= 1),
         old.length ? 'ふり返りを書いた取引: ' + done + ' / ' + old.length + ' 件（1 か月以上前の取引のうち）'
           : 'ふり返りを書ける取引は、まだありません']
     ];
+    if (value.debt > 0) results[4] = ['C', '借り入れがあります（' + value.debt.toLocaleString('ja-JP') + '円）'];
     return {
       views: VIEWS.map(function (view, i) {
         return Object.assign({}, view, { level: results[i][0], why: results[i][1] });
@@ -177,7 +183,7 @@
     bySeat(list).forEach(function (entry) {
       entry.state.trades.slice().sort(function (a, b) { return a.no - b.no; }).forEach(function (trade) {
         var product = D.product(trade.productId);
-        var reasons = trade.reasons.map(function (id) {
+        var reasons = trade.auto ? D.AUTO_REASON.label : trade.reasons.map(function (id) {
           return D.REASONS.find(function (reason) { return reason.id === id; }).label;
         }).join('／');
         rows.push([

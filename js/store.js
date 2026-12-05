@@ -5,6 +5,24 @@
   var config = node ? require('./config.js') : root.InvestLab.config;
   var data = node ? require('./data.js') : root.InvestLab.data;
 
+  var life = node ? require('./life.js') : root.InvestLab.life;
+
+  function validLedger(ledger, month) {
+    return Array.isArray(ledger) && ledger.length === month && Array.from(ledger).every(function (row, index) {
+      return row && row.month === index + 1 &&
+        ['gross', 'tax', 'insurance', 'bonus', 'living', 'interest', 'repaid', 'borrowed'].every(function (key) {
+          return isMoney(row[key]);
+        }) &&
+        (row.event === null || (row.event && config.LIFE.EVENTS.some(function (event) {
+          return event.id === row.event.id;
+        }) && isInt(row.event.amount) && Math.abs(row.event.amount) <= config.MAX_MONEY)) &&
+        Array.isArray(row.plan) && Array.from(row.plan).every(function (item) {
+          return item && data.product(item.productId) && isQty(item.qty) && item.qty <= config.LIFE.PLAN_QTY_MAX &&
+            isMoney(item.price) && item.price > 0 && typeof item.bought === 'boolean';
+        });
+    });
+  }
+
   function isInt(v) { return Number.isSafeInteger(v); }
   function isMoney(v) { return isInt(v) && v >= 0 && v <= config.MAX_MONEY; }
   function isQty(v) { return isInt(v) && v > 0 && v <= config.MAX_QTY; }
@@ -14,6 +32,14 @@
   function validate(s) {
     var errors = [];
     if (!s || typeof s !== 'object' || Array.isArray(s)) return ['形がちがう'];
+    var household = life.isLife(s);
+    if (s.mode !== undefined && !config.MODES.includes(s.mode)) errors.push('mode');
+    if (household) {
+      if (!s.life || typeof s.life !== 'object' || Array.isArray(s.life) ||
+          !life.style(s.life.style) || !life.setPlan(s, s.life.plan).ok || !isMoney(s.life.debt) ||
+          !isMoney(s.life.taxPaid) || (s.life.saleTax !== undefined && !isMoney(s.life.saleTax)) ||
+          !validLedger(s.life.ledger, s.month)) errors.push('life');
+    } else if (s.life !== undefined) errors.push('life');
     if (s.v !== 1) errors.push('版がちがう');
     if (!isInt(s.seed) || s.seed < 0) errors.push('seed');
     if (config.PERIODS.indexOf(s.months) === -1) errors.push('months');
@@ -37,7 +63,11 @@
           isQty(t.qty) && isMoney(t.price) && t.price > 0 &&
           Array.isArray(t.reasons) && typeof t.note === 'string' && typeof t.reflection === 'string' &&
           t.reasons.length > 0 && new Set(t.reasons).size === t.reasons.length &&
-          t.reasons.every(function (id) { return reasonIds.indexOf(id) !== -1; }) &&
+          (t.auto === true
+            ? household && t.side === 'buy' && t.reasons.length === 1 && t.reasons[0] === data.AUTO_REASON.id && t.note === ''
+            : (t.auto === undefined || t.auto === false) &&
+              t.reasons.every(function (id) { return reasonIds.indexOf(id) !== -1; })) &&
+          (t.tax === undefined || isMoney(t.tax)) &&
           (t.reasons.indexOf('other') === -1 || t.note.trim() !== '') &&
           t.note.length <= config.NOTE_MAX && t.reflection.length <= config.NOTE_MAX;
         if (!ok) errors.push('取引 ' + i);
@@ -48,7 +78,9 @@
       });
     }
     if (!Array.isArray(s.assetHistory) || s.assetHistory.length !== (isInt(s.month) ? s.month + 1 : -1) ||
-        !s.assetHistory.every(isMoney)) errors.push('assetHistory');
+        !s.assetHistory.every(function (amount) {
+          return household ? isInt(amount) && Math.abs(amount) <= config.MAX_MONEY : isMoney(amount);
+        })) errors.push('assetHistory');
     return errors;
   }
 

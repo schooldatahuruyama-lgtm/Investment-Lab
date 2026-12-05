@@ -42,3 +42,10 @@ test('記録の文字数の上限は公開用ルールと合う', () => {
   const rule = rules.rooms.$room.students.$no.state['.validate'];
   assert.equal(STATE_MAX, Number(rule.match(/\.length <= (\d+)/)[1]));
 });
+
+test('公開用ルールのモードは作成時の資産形成・人生設計だけを受け付ける', () => {
+  const meta = rules.rooms.$room.meta;
+  assert.equal(meta.mode['.validate'], "newData.val() === 'saving' || newData.val() === 'life'");
+  assert.match(meta['.validate'], /!data\.exists\(\) \|\| .*newData\.child\('mode'\)\.val\(\) === data\.child\('mode'\)\.val\(\)/);
+  assert.doesNotMatch(meta['.validate'].split('&&')[0], /'mode'/);
+});

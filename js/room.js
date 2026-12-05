@@ -72,6 +72,7 @@
     if (Number.isInteger(options.month) && options.month >= 0 && options.month <= options.months) {
       meta.month = options.month;
     }
+    if (options.mode === 'saving' || options.mode === 'life') meta.mode = options.mode;
     if (options.products !== undefined) meta.products = options.products;
     return meta;
   }
@@ -89,6 +90,7 @@
     if (!Number.isInteger(meta.month) || meta.month < 0 || meta.month > meta.months) errors.push('month');
     if (!Number.isInteger(meta.createdAt) || meta.createdAt < 0) errors.push('createdAt');
     if (!Number.isInteger(meta.expiresAt) || meta.expiresAt < 0) errors.push('expiresAt');
+    if (meta.mode !== undefined && !config.MODES.includes(meta.mode)) errors.push('mode');
     if (meta.closed !== undefined && typeof meta.closed !== 'boolean') errors.push('closed');
     if (meta.products !== undefined && (!meta.products || typeof meta.products !== 'object' ||
         Array.isArray(meta.products) || Object.keys(meta.products).some(function (id) {
@@ -117,7 +119,7 @@
   }
 
   function newerMeta(current, stored) {
-    if (!stored || ['code', 'seed', 'months', 'cash'].some(function (field) {
+    if (!stored || ['code', 'seed', 'months', 'cash', 'mode'].some(function (field) {
       return current[field] !== stored[field];
     }) || stored.month < current.month) return current;
     if (stored.month > current.month) return stored;
@@ -161,6 +163,10 @@
     }).map(function (product) { return product.id; });
   }
 
+  function advance(state, market, meta) {
+    return portfolio.advance(state, market, { allowed: productIds(meta) });
+  }
+
   var paths = {
     code: function (code) { return 'codes/' + code; },
     room: function (room) { return 'rooms/' + room; },
@@ -181,7 +187,7 @@
     try {
       var state = JSON.parse(record.state);
       if (!store.validate(state).length && state.seed === meta.seed && state.months === meta.months &&
-          state.startCash === meta.cash && state.month <= meta.months) return { state: state };
+          (state.mode || 'invest') === (meta.mode || 'invest') && state.startCash === meta.cash && state.month <= meta.months) return { state: state };
     } catch (error) {
       return { broken: true };
     }
@@ -218,8 +224,11 @@
     makeRoomId: function (random) { return randomText('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 20, random); },
     marketOptions: marketOptions, newerMeta: newerMeta, addForced: addForced, catchUp: catchUp, canAdvance: canAdvance,
     allowed: function (meta, productId) { return productIds(meta).indexOf(productId) !== -1; },
-    newMeta: newMeta, validateMeta: validateMeta, productIds: productIds, paths: paths, unpackState: unpackState,
-    newState: function (meta) { return portfolio.newGame({ seed: meta.seed, months: meta.months, cash: meta.cash }); },
+    newMeta: newMeta, validateMeta: validateMeta, productIds: productIds, advance: advance, paths: paths, unpackState: unpackState,
+    newState: function (meta, options) {
+      return portfolio.newGame({ seed: meta.seed, months: meta.months, cash: meta.cash,
+        mode: meta.mode, style: options && options.style });
+    },
     packState: function (state, now) { return { state: JSON.stringify(state), updatedAt: now }; },
     summarize: summarize, newer: newer, choose: choose,
     storeKey: function (room, no) { return 'investlab.room.' + room + '.' + no + '.v1'; }
