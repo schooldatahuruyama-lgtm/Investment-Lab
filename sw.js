@@ -1,7 +1,7 @@
 // アプリのファイルと読みこんだフォントを保存し、オフラインでも開けるようにする。
 'use strict';
 
-const VERSION = '2026-12-05-9d728b35a1';
+const VERSION = '2026-12-05-858b2f8c55';
 const CACHE_PREFIX = 'investlab-';
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 const FONT_CACHE = 'investlab-fonts-v1';
@@ -26,6 +26,7 @@ const PRECACHE = [
   'js/room.js',
   'js/cloud.js',
   'js/session.js',
+  'js/assess.js',
   'js/teacher.js',
   'js/app.js'
 ];

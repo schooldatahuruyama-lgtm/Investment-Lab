@@ -170,6 +170,8 @@
     student: function (room, no) { return 'rooms/' + room + '/students/' + no; },
     summaries: function (room) { return 'rooms/' + room + '/summary'; },
     summary: function (room, no) { return 'rooms/' + room + '/summary/' + no; },
+    evals: function (room) { return 'rooms/' + room + '/evals'; },
+    eval: function (room, no) { return 'rooms/' + room + '/evals/' + no; },
     teacherRooms: function (uid) { return 'teacherRooms/' + uid; },
     teacherRoom: function (uid, room) { return 'teacherRooms/' + uid + '/' + room; }
   };

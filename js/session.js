@@ -383,13 +383,70 @@
     return record == null ? { empty: true } : R.unpackState(record, meta);
   }
 
+  async function loadClass(cloud, room, meta, numbers) {
+    var results = new Array(numbers.length);
+    var next = 0;
+    async function readStudents() {
+      while (next < numbers.length) {
+        var index = next++;
+        var no = numbers[index];
+        try {
+          var record = await loadStudent(cloud, room, no, meta);
+          results[index] = { no: no, state: record.state || null, error: record.state ? null : record.empty ? 'empty' : 'broken' };
+        } catch (error) {
+          results[index] = { no: no, state: null, error: (error && error.code) || 'network' };
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(6, numbers.length) }, readStudents));
+    return results;
+  }
+
+  function evalObject(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+
+  function validEval(value, assess) {
+    if (!evalObject(value) || !Number.isInteger(value.updatedAt) || value.updatedAt < 0 ||
+        (value.comment !== undefined && typeof value.comment !== 'string')) return false;
+    // Firebase は空の views を省くため、全体のメモだけの保存も受け取る。
+    if (value.views === undefined) return !!value.comment;
+    if (!evalObject(value.views)) return false;
+    var ids = Object.keys(value.views);
+    return (ids.length > 0 || !!value.comment) && ids.every(function (id) {
+      var edit = value.views[id];
+      return assess.VIEWS.some(function (view) { return view.id === id; }) && evalObject(edit) &&
+        (edit.level !== undefined || typeof edit.memo === 'string') &&
+        (edit.level === undefined || assess.LEVELS.includes(edit.level)) &&
+        (edit.memo === undefined || typeof edit.memo === 'string');
+    });
+  }
+
+  async function loadEvals(cloud, room) {
+    var stored = await cloud.get(paths.evals(room));
+    var assess = node ? require('./assess.js') : root.InvestLab.assess;
+    var result = {};
+    if (!stored || typeof stored !== 'object') return result;
+    Object.keys(stored).forEach(function (key) {
+      if (/^[1-9][0-9]?$/.test(key) && validEval(stored[key], assess)) result[key] = stored[key];
+    });
+    return result;
+  }
+
+  async function saveEval(cloud, room, no, value) {
+    if (!Number.isInteger(no) || no < 1 || no > 99) fail('invalid');
+    var uid = teacher(cloud);
+    var meta = await cloud.get(paths.meta(room));
+    if (!meta || meta.owner !== uid) fail('permission');
+    var path = paths.eval(room, no);
+    return value === null ? cloud.remove(path) : cloud.set(path, value);
+  }
+
   function releaseSeat(cloud, room, no) { return cloud.remove(paths.seat(room, no)); }
 
   var api = {
     currentKey: currentKey, localRecord: localRecord, latestState: latestState, recordStatus: recordStatus, join: join, resume: resume, createSync: createSync, leave: leave, keepUntil: keepUntil,
     createRoom: createRoom, listRooms: listRooms, deleteRoom: deleteRoom, watchRoom: watchRoom,
     advanceTo: advanceTo, forceNews: forceNews, watchMeta: watchMeta,
-    loadStudent: loadStudent, releaseSeat: releaseSeat
+    loadStudent: loadStudent, loadClass: loadClass, loadEvals: loadEvals, saveEval: saveEval, releaseSeat: releaseSeat
   };
   if (node) module.exports = api;
   else root.InvestLab.session = api;

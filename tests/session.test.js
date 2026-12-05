@@ -838,3 +838,82 @@ test('生徒と自動のルームも開始から作れ、知らない進め方�
   }
   await assert.rejects(session.createRoom(teacher, { ...settings, pace: 'unknown' }), { code: 'invalid' });
 });
+
+test('クラスの記録を番号順の入力に対応させ、個別の失敗を残す', async () => {
+  const f = await setup();
+  const state = buy((await f.join()).state);
+  await f.sync().save(state);
+  await session.join(f.b, { ...f.options, no: 13, storage: f.other });
+  await f.b.set(paths.student(f.id, 13), { state: '{', updatedAt: now });
+  const client = {
+    get(path) {
+      if (path === paths.student(f.id, 14)) return Promise.reject({ code: 'network' });
+      return f.teacher.get(path);
+    }
+  };
+  assert.deepEqual(await session.loadClass(client, f.id, f.meta, [13, 12, 15, 14]), [
+    { no: 13, state: null, error: 'broken' },
+    { no: 12, state, error: null },
+    { no: 15, state: null, error: 'empty' },
+    { no: 14, state: null, error: 'network' }
+  ]);
+});
+
+test('クラスの記録の読み込みは同時に 6 人まで', async () => {
+  const f = await setup();
+  const numbers = Array.from({ length: 14 }, (_, i) => i + 1);
+  let active = 0, peak = 0;
+  const client = {
+    async get(path) {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setImmediate(resolve));
+      try {
+        return await f.teacher.get(path);
+      } finally {
+        active--;
+      }
+    }
+  };
+  const result = await session.loadClass(client, f.id, f.meta, numbers);
+  assert.equal(peak, 6);
+  assert.deepEqual(result, numbers.map((no) => ({ no, state: null, error: 'empty' })));
+  assert.deepEqual(await session.loadClass(client, f.id, f.meta, []), []);
+});
+
+test('評価をオブジェクトと番号付き配列から読み、形がおかしい評価を捨てる', async () => {
+  const f = await setup();
+  const evaluation = { views: { knowledge: { level: 'A' } }, updatedAt: now };
+  const commentOnly = { comment: '全体のメモ', updatedAt: now };
+  await f.teacher.set(paths.evals(f.id), {
+    0: evaluation, 2: evaluation, 3: { views: [], updatedAt: now }, 4: commentOnly,
+    5: { views: { unknown: { level: 'A' } }, updatedAt: now },
+    6: { views: { knowledge: { level: 'D' } }, updatedAt: now },
+    7: { comment: '時刻がない' }, 100: evaluation
+  });
+  assert.deepEqual(await session.loadEvals(f.teacher, f.id), { 2: evaluation, 4: commentOnly });
+
+  await f.teacher.set(paths.evals(f.id), [null, evaluation, null, '不正な値', commentOnly]);
+  assert.deepEqual(await session.loadEvals(f.teacher, f.id), { 1: evaluation, 4: commentOnly });
+});
+
+test('評価の書き込みと削除は所有者の先生だけができる', async () => {
+  const f = await setup();
+  await f.join();
+  await f.b.signInTeacher('other@example.invalid', 'abcdef');
+  const evaluation = { views: { knowledge: { level: 'A' } }, updatedAt: now };
+  assert.deepEqual(await session.loadEvals(f.teacher, f.id), {});
+  await session.saveEval(f.teacher, f.id, 12, evaluation);
+  assert.deepEqual(await session.loadEvals(f.teacher, f.id), { 12: evaluation });
+  for (const client of [f.a, f.b]) {
+    await assert.rejects(session.loadEvals(client, f.id), { code: 'permission' });
+    await assert.rejects(session.saveEval(client, f.id, 12, evaluation), { code: 'permission' });
+    await assert.rejects(session.saveEval(client, f.id, 12, null), { code: 'permission' });
+    await assert.rejects(client.set(paths.eval(f.id, 12), evaluation), { code: 'permission' });
+  }
+  for (const no of [0, 100, 1.5]) {
+    await assert.rejects(session.saveEval(f.teacher, f.id, no, evaluation), { code: 'invalid' });
+  }
+  await session.saveEval(f.teacher, f.id, 12, null);
+  assert.deepEqual(await session.loadEvals(f.teacher, f.id), {});
+});

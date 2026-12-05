@@ -20,7 +20,15 @@
     PRICE_FLOOR: 1,                   // 価格の下限（円）
     MAX_MONEY: 1e12,                 // 保存する金額の上限（円）
     MAX_QTY: 10000000,                // 1 回の数量の上限
-    CONCENTRATION_WARN: 0.6           // 1 商品がこの割合をこえたら知らせる
+    CONCENTRATION_WARN: 0.6,          // 1 商品がこの割合をこえたら知らせる
+    ASSESS: {
+      knowledgeTypesA: 3, knowledgeTypesB: 2,
+      analysisA: 2, analysisB: 1, analysisWindow: 3,
+      judgeNotedA: 0.5, judgeKindsA: 3, judgeKindsB: 2, judgeTradesA: 2,
+      diversifyHeldA: 3, diversifyMaxA: 0.4, diversifyHeldB: 2, diversifyMaxB: 0.6,
+      riskSafeA: 0.2, riskHotA: 0.3, riskSafeB: 0.1, riskHotB: 0.5,
+      reflectRatioA: 0.5, reflectCountA: 2, MEMO_MAX: 200
+    }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { config: api });
