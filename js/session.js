@@ -19,13 +19,20 @@
     try { return JSON.parse(storage.getItem(key)); } catch (error) { return null; }
   }
 
+  function sameRoomMeta(a, b) {
+    return ['owner', 'code', 'seed', 'months', 'cash', 'createdAt'].every(function (field) {
+      return a[field] === b[field];
+    });
+  }
+
   function parseRecord(storedText, meta) {
     var record;
     try { record = JSON.parse(storedText); } catch (error) { return null; }
     if (!record || R.validateMeta(record.meta).length) return null;
-    var result = R.unpackState(R.packState(record.state), meta || record.meta);
+    if (meta && !sameRoomMeta(meta, record.meta)) return null;
+    var result = R.unpackState(R.packState(record.state), record.meta);
     return result.state ? {
-      meta: meta || record.meta, state: result.state, pending: record.pending === true,
+      meta: record.meta, state: result.state, pending: record.pending === true,
       syncedAt: Number.isFinite(record.syncedAt) ? record.syncedAt : null
     } : null;
   }
@@ -76,6 +83,7 @@
     if (server.broken && !local) fail('broken');
     var serverRecord = server.state ? { state: server.state, updatedAt: remote.updatedAt } : null;
     var useLocal = local && R.choose(local, serverRecord) === 'local';
+    if (useLocal) meta = R.newerMeta(meta, local.meta);
     var state = useLocal ? local.state : server.state || R.newState(meta);
     var pending = !!(useLocal && (local.pending || server.broken || (!serverRecord && local.syncedAt !== null)));
     var syncedAt = useLocal ? local.syncedAt : serverRecord ? serverRecord.updatedAt : null;
@@ -131,8 +139,10 @@
       try { return storage.getItem(key); } catch (error) { return undefined; }
     }
 
-    function latest(current) {
-      return memoryOnly ? currentRecord.state : latestState(readText(), current, meta);
+    function latest(current, onRecord) {
+      var record = memoryOnly ? currentRecord : parseRecord(readText(), meta);
+      if (record && onRecord) onRecord(record);
+      return record && JSON.stringify(record.state) !== JSON.stringify(current) ? record.state : current;
     }
 
     async function send() {
@@ -216,14 +226,14 @@
     }
 
     function setMeta(next) {
-      if (!meta || R.validateMeta(next).length || ['owner', 'code', 'seed', 'months', 'cash', 'createdAt'].some(function (field) {
-        return next[field] !== meta[field];
-      })) return false;
-      var stored = memoryOnly ? currentRecord : parseRecord(readText(), meta) || currentRecord;
-      if (!stored) return false;
+      if (!meta || R.validateMeta(next).length || !sameRoomMeta(meta, next)) return false;
+      var stored = memoryOnly ? null : parseRecord(readText(), meta);
+      var record = stored || currentRecord;
+      if (!record) return false;
       meta = next;
-      currentRecord = Object.assign({}, stored, { meta: meta });
-      if (!memoryOnly && !writeRecord(storage, room, no, currentRecord)) memoryOnly = true;
+      currentRecord = Object.assign({}, record, { meta: meta });
+      if (!memoryOnly && (!stored || JSON.stringify(stored.meta) !== JSON.stringify(meta)) &&
+          !writeRecord(storage, room, no, currentRecord)) memoryOnly = true;
       return true;
     }
 

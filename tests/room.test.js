@@ -166,3 +166,20 @@ test('月の配列で受け取った先生のニュースを object にして返
     ok: true, forced: { 0: ['rate_up'], 1: [id], 2: ['rate_down'] }
   });
 });
+
+test('端末のメタデータは月か先生のニュースが進んだときだけ採用する', () => {
+  const [first, second, third] = NEWS.map((news) => news.id);
+  const current = { ...meta, pace: 'teacher', month: 2, forced: { 1: [first], 2: [second] } };
+  const later = { ...current, month: 3 };
+  const added = { ...current, forced: [null, { 0: first }, [second, third]] };
+  const same = { ...current, forced: [null, [first], { 0: second }] };
+  assert.equal(room.newerMeta(current, later), later);
+  assert.equal(room.newerMeta(current, added), added);
+  assert.equal(room.newerMeta(current, same), current);
+  assert.equal(room.newerMeta(current, { ...added, month: 1 }), current);
+  assert.equal(room.newerMeta(current, { ...added, forced: { 2: [second, third] } }), current);
+  assert.equal(room.newerMeta(current, { ...added, forced: { 1: [first], 2: [first, third] } }), current);
+  for (const fields of [{ code: 'AAAAAA' }, { seed: 1 }, { months: 36 }, { cash: 1 }]) {
+    assert.equal(room.newerMeta(current, { ...later, ...fields }), current);
+  }
+});

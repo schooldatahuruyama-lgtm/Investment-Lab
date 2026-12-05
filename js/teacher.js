@@ -1,7 +1,18 @@
 // 先生のログイン、授業ルームと生徒の記録の画面を組み立てる。
 (function (root) {
   'use strict';
-  var L = root.InvestLab, C = L.config, D = L.data, F = L.format, S = L.session;
+  var node = typeof module !== 'undefined' && module.exports;
+  var D = node ? require('./data.js') : root.InvestLab.data;
+  var MK = node ? require('./market.js') : root.InvestLab.market;
+  var R = node ? require('./room.js') : root.InvestLab.room;
+  var F = node ? require('./format.js') : root.InvestLab.format;
+  var api = { _test: { roomControls: roomControls, newsOptions: newsOptions, newsMessage: newsMessage,
+    newsSelection: newsSelection, roomMonthText: roomMonthText } };
+  if (node) module.exports = api;
+  else root.InvestLab.teacher = api;
+  if (typeof document === 'undefined') return;
+
+  var L = root.InvestLab, C = L.config, S = L.session;
   var app = document.getElementById('root');
   var demo = new URLSearchParams(location.search).get('demo') === '1';
   var cloud;
@@ -75,6 +86,46 @@
     if (error.code === 'permission' || error.code === 'auth') return 'この操作は許可されていません。もう一度ログインしてください。';
     if (error.code === 'code') return 'この授業ルームは、もう使えません。';
     return '操作できませんでした。もう一度ためしてください。';
+  }
+
+  function newsMessage(error) {
+    if (error.code === 'stale') return '月が進んでいます。画面を見直してから、もう一度えらんでください。';
+    if (error.code === 'invalid') {
+      if (error.reason === 'duplicate') return 'このニュースは、今月すでに出ています。';
+      if (error.reason === 'full') return 'この月に出せるのは 3 件までです。';
+      if (error.reason === 'finished') return '最後の月なので、ニュースは出せません。';
+    }
+    return message(error);
+  }
+
+  function newsOptions(news) {
+    var ids = new Set(news.map(function (item) { return item.id; }));
+    return D.NEWS.map(function (tpl) {
+      return {
+        value: tpl.id, text: tpl.category + '：' + tpl.title[0].split('{name}').join('（ある会社）'),
+        disabled: ids.has(tpl.id)
+      };
+    });
+  }
+
+  function newsSelection(options, selected) {
+    var index = options.findIndex(function (option) { return option.value === selected && !option.disabled; });
+    return index === -1 ? options.findIndex(function (option) { return !option.disabled; }) : index;
+  }
+
+  function roomMonthText(meta) {
+    var label = F.monthLabel(meta.month);
+    return {
+      progress: label + ' / 全 ' + meta.months + ' か月',
+      timing: (meta.month === 0 ? label + 'の月' : label) + 'に出して、次の月への値動きに効きます'
+    };
+  }
+
+  function roomControls(meta) {
+    var finished = meta.month >= meta.months;
+    var student = meta.pace === 'student';
+    var forced = R.marketOptions(meta).forced;
+    return { student: student, finished: finished, full: (forced[meta.month] || []).length >= MK.MAX_FORCED };
   }
 
   function show(kids) {
@@ -158,6 +209,8 @@
         return [months, F.periodLabel(months), months + ' 回'];
       }), C.DEFAULT_PERIOD),
       choices('cash', 'はじめの資金', C.CASHES.map(function (cash) { return [cash, F.cashLabel(cash)]; }), C.DEFAULT_CASH),
+      choices('pace', '月の進め方', [['teacher', '先生が進める', '全員が同じ月'],
+        ['student', '生徒が進める', '最後まで自分で']], 'teacher'),
       choices('keep', '記録を残す期間', [['1m', '1 か月'], ['3m', '3 か月'], ['year', '年度末まで', '3月31日']], 'year'),
       error, submit
     ]);
@@ -176,7 +229,8 @@
       var version = routeVersion;
       try {
         var created = await S.createRoom(cloud, {
-          name: roomName, months: Number(fields.get('months')), cash: Number(fields.get('cash')), keep: fields.get('keep')
+          name: roomName, months: Number(fields.get('months')), cash: Number(fields.get('cash')),
+          pace: fields.get('pace'), keep: fields.get('keep')
         });
         if (version === routeVersion) location.hash = '#room/' + created.room;
       } catch (failure) {
@@ -261,10 +315,120 @@
     ])]);
   }
 
+  function roomActions(room, meta) {
+    var advancing = false, forcing = false;
+    var controls, current;
+    var advanceError = errorBox(), newsError = errorBox();
+    var month = h('div', { class: 'stat-value num' });
+    var count = h('div', { class: 'stat-value num' });
+    var advance = button('btn btn-primary btn-big', '全員を次の月へ進める', async function () {
+      if (advance.disabled) return;
+      advancing = true;
+      updateButtons();
+      showError(advanceError, '');
+      try {
+        await S.advanceTo(cloud, room, current.month + 1);
+      } catch (failure) {
+        showError(advanceError, message(failure));
+      } finally {
+        advancing = false;
+        updateButtons();
+      }
+    });
+    var lastMonth = h('p', { class: 'hint', text: '最後の月まで進みました。' });
+    var teacherPace = card('月を進める', '先生が進める', [
+      h('div', { class: 'stats', style: 'margin-top:0' }, [
+        h('div', {}, [h('div', { class: 'stat-label', text: '今の月' }), month]),
+        h('div', {}, [h('div', { class: 'stat-label', text: '参加' }), count])
+      ]),
+      advance, lastMonth,
+      h('p', { class: 'hint', text: '進めた月は、もどせません。生徒の画面は数秒で新しい月になります。' }),
+      advanceError
+    ]);
+    var studentPace = card('月の進め方', '生徒が進める', [
+      h('p', { text: '生徒が自分で、最後の月まで進めます。' })
+    ]);
+    var select = h('select', { class: 'input', style: 'flex:1;min-width:14em', 'aria-label': '起こすニュース' },
+      newsOptions([]).map(function (option) { return h('option', option); }));
+    select.addEventListener('change', updateButtons);
+    var force = button('btn', 'このニュースを出す', async function () {
+      if (force.disabled) return;
+      forcing = true;
+      updateButtons();
+      showError(newsError, '');
+      try {
+        await S.forceNews(cloud, room, current.month, select.value);
+      } catch (failure) {
+        showError(newsError, newsMessage(failure));
+      } finally {
+        forcing = false;
+        updateButtons();
+      }
+    });
+    var timing = h('small');
+    var existing = h('p', { class: 'hint' });
+    var full = h('p', { class: 'hint', text: 'この月に出せるのは 3 件までです。' });
+    var unavailable = h('p', { class: 'hint', text: '今月出せるニュースはもうありません。', hidden: true });
+    var newsForm = h('section', { class: 'card' }, [
+      h('h2', {}, [h('span', { text: 'ニュースを起こす' }), timing]),
+      h('div', { class: 'btn-row' }, [select, force]), existing, full, unavailable, newsError
+    ]);
+    var newsFinished = h('section', { class: 'card' }, [h('p', { text: '最後の月なので、ニュースは出せません。' })]);
+    var newsCard = h('div', {}, [newsForm, newsFinished]);
+
+    function updateButtons() {
+      advance.disabled = !current || controls.finished || advancing;
+      var selected = select.options[select.selectedIndex];
+      force.disabled = !current || controls.finished || controls.full || forcing || !selected || selected.disabled;
+    }
+
+    function update(next, seats) {
+      count.textContent = seats + ' 人';
+      if (next !== current) {
+        var oldMonth = current && current.month;
+        current = next;
+        if (next) {
+          controls = roomControls(next);
+          teacherPace.hidden = controls.student;
+          studentPace.hidden = !controls.student;
+          teacherPace.style.cssText = controls.student ? '' : 'display:grid;gap:12px;align-content:start';
+          newsCard.hidden = controls.student;
+          newsForm.hidden = controls.finished;
+          newsForm.style.cssText = controls.finished ? '' : 'display:grid;gap:12px';
+          newsFinished.hidden = !controls.finished;
+          lastMonth.hidden = !controls.finished;
+          full.hidden = !controls.full;
+          var labels = roomMonthText(next);
+          month.textContent = labels.progress;
+          if (oldMonth !== next.month) showError(newsError, '');
+          if (!controls.student && !controls.finished) {
+            timing.textContent = labels.timing;
+            var market = MK.generateMarket(next.seed, next.months, R.marketOptions(next));
+            var news = MK.newsAt(market, next.month);
+            var options = newsOptions(news);
+            var selected = newsSelection(options, select.value);
+            options.forEach(function (option, i) { select.options[i].disabled = option.disabled; });
+            select.selectedIndex = selected;
+            unavailable.hidden = selected !== -1;
+            var titles = news.map(function (item) { return item.title; }).join(' / ');
+            existing.textContent = 'ニュースのとおりに動くとはかぎりません。今月すでに出ているニュース: ' + (titles || 'なし');
+          }
+        }
+      }
+      updateButtons();
+    }
+
+    update(meta, 0);
+    return {
+      pace: h('div', {}, [teacherPace, studentPace]), news: newsCard, update: update
+    };
+  }
+
   function roomScreen(room, meta, version) {
     var error = errorBox();
     var title = heading(meta.name, [back('#rooms', 'ルームの一覧へ')]);
     var code = h('div', { class: 'code-big num', text: meta.code });
+    var actions = roomActions(room, meta);
     var expired = h('p', { class: 'notice', text: '期限が過ぎています。記録の確認が終わったら、このルームを消してください。' });
     expired.hidden = meta.expiresAt >= Date.now();
     var seats = h('div', { role: 'region', 'aria-label': '参加の状況' });
@@ -285,13 +449,14 @@
         remove.disabled = false;
       }
     });
-    show([title, expired, h('section', { class: 'card code-box' }, [
+    show([title, expired, h('div', { class: 'grid-2' }, [h('section', { class: 'card code-box' }, [
       h('div', { class: 'hero-label', text: '参加コード' }), code,
       h('p', { class: 'hint', text: '生徒は、このコードと出席番号を入れて参加します。' })
-    ]), card('参加の状況', '番号をおすと、その生徒の記録を見られます', [seats]),
+    ]), actions.pace]), actions.news, card('参加の状況', '番号をおすと、その生徒の記録を見られます', [seats]),
     card('ルームを消す', null, [error, removeHint, remove])]);
     stopWatching = S.watchRoom(cloud, room, function (value) {
       if (version !== routeVersion) return;
+      actions.update(value.meta, Object.keys(value.seats).length);
       if (!value.meta) {
         if (!remove.disabled) showError(error, message({ code: 'code' }));
         remove.disabled = true;
@@ -338,7 +503,7 @@
   }
 
   function studentRecord(state, meta) {
-    var market = L.market.generateMarket(meta.seed, meta.months);
+    var market = MK.generateMarket(meta.seed, meta.months, R.marketOptions(meta));
     var val = L.portfolio.valuation(state, market);
     var stats = [
       ['総資産', F.yen(val.total)], ['はじめからの増減', F.signYen(val.pnl) + '　' + F.change(val.returnPct).text]

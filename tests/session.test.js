@@ -805,3 +805,20 @@ test('先生の2画面が同じメタデータから更新するとき、最新�
     }
   }
 });
+
+test('最新の状態を返す前に同じ記録のメタデータを受け取れる', async () => {
+  const env = await setup();
+  const joined = await env.join();
+  const sync = env.sync();
+  const meta = { ...joined.meta, forced: { 0: ['rate_up'] } };
+  const state = buy(joined.state);
+  env.local.setItem(env.key, JSON.stringify({ meta, state, pending: true, syncedAt: null }));
+  let received = false;
+  const latest = sync.latest(joined.state, (record) => {
+    assert.deepEqual(record.meta, meta);
+    assert.deepEqual(record.state, state);
+    received = true;
+  });
+  assert.equal(received, true);
+  assert.deepEqual(latest, state);
+});

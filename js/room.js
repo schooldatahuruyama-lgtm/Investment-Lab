@@ -93,6 +93,21 @@
     return { forced: market.normalizeForced(meta.forced, meta.months) };
   }
 
+  function newerMeta(current, stored) {
+    if (!stored || ['code', 'seed', 'months', 'cash'].some(function (field) {
+      return current[field] !== stored[field];
+    }) || stored.month < current.month) return current;
+    if (stored.month > current.month) return stored;
+    var before = marketOptions(current).forced;
+    var after = marketOptions(stored).forced;
+    var containsAll = Object.keys(before).every(function (month) {
+      return before[month].every(function (id) { return (after[month] || []).includes(id); });
+    });
+    return containsAll && Object.keys(after).some(function (month) {
+      return after[month].length > (before[month] || []).length;
+    }) ? stored : current;
+  }
+
   function addForced(meta, newsId, currentMarket) {
     if (meta.month >= meta.months) return { ok: false, reason: 'finished' };
     if (!data.NEWS.some(function (tpl) { return tpl.id === newsId; })) return { ok: false, reason: 'unknown' };
@@ -175,7 +190,7 @@
     CODE_CHARS: CODE_CHARS, secureRandom: secureRandom, normalizeCode: normalizeCode, parseSeatNo: parseSeatNo,
     makeCode: function (random) { return randomText(CODE_CHARS, 6, random); },
     makeRoomId: function (random) { return randomText('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 20, random); },
-    marketOptions: marketOptions, addForced: addForced, catchUp: catchUp, canAdvance: canAdvance,
+    marketOptions: marketOptions, newerMeta: newerMeta, addForced: addForced, catchUp: catchUp, canAdvance: canAdvance,
     allowed: function (meta, productId) { return productIds(meta).indexOf(productId) !== -1; },
     newMeta: newMeta, validateMeta: validateMeta, productIds: productIds, paths: paths, unpackState: unpackState,
     newState: function (meta) { return portfolio.newGame({ seed: meta.seed, months: meta.months, cash: meta.cash }); },

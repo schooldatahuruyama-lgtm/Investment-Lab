@@ -115,14 +115,84 @@
         ? '記録が大きくなり、先生に送れなくなりました。この端末にも保存できません。先生に伝えてください。'
         : '記録が大きくなり、先生に送れなくなりました。記録はこの端末に残っています。先生に伝えてください。';
     }
+    if (options.status === 'closed') return joinMessage('closed');
     if (options.status === 'lost') return '先生が席を空けました。もう一度、参加してください。';
     if (options.status === 'left') return 'ほかのタブで授業から出ました。読み込み直してください。';
     return null;
   }
 
+  function advanceControl(state, meta) {
+    if (state.finished) return 'finished';
+    if (!meta || R.canAdvance(state, meta)) return 'button';
+    return meta.pace === 'student' ? 'wait-limit' : 'wait-teacher';
+  }
+
+  function metaUpdate(state, previous, next, dialogMonth) {
+    var count = R.catchUp(state, next);
+    var before = R.marketOptions(previous).forced;
+    var after = R.marketOptions(next).forced;
+    return {
+      count: count,
+      marketChanged: JSON.stringify(before) !== JSON.stringify(after),
+      news: !state.finished && addedNews(before, after, state.month + count),
+      closeDialog: !state.finished && dialogMonth != null && state.month + count > dialogMonth
+    };
+  }
+
+  function addedNews(before, after, month) {
+    var current = before[month] || [];
+    return (after[month] || []).some(function (id) { return !current.includes(id); });
+  }
+
+  function marketBehind(state, meta) {
+    return !!meta && meta.pace !== 'student' && state.month > meta.month;
+  }
+
+  function metaRetry(read, receive, fail, needed, timers) {
+    var timer, reading = false, stopped = false;
+
+    function cancel() {
+      if (timer != null) timers.clearTimeout(timer);
+      timer = null;
+    }
+
+    function schedule() {
+      if (stopped || !needed()) cancel();
+      else if (timer == null && !reading) timer = timers.setTimeout(run, 5000);
+    }
+
+    async function run() {
+      cancel();
+      if (stopped || reading || !needed()) return;
+      reading = true;
+      try {
+        var meta = await read();
+        if (!stopped && needed()) receive(meta);
+      } catch (error) {
+        if (!stopped && needed()) fail(error);
+      } finally {
+        reading = false;
+        schedule();
+      }
+    }
+
+    return { schedule: schedule, run: run, stop: function () { stopped = true; cancel(); } };
+  }
+
+  function leaveMessage(memoryOnly, pending) {
+    return memoryOnly && pending
+      ? 'この端末に保存できていないため、まだ送っていない記録は消えます。授業から出ますか？'
+      : '授業から出ますか？記録は残り、同じコードと番号でもどれます。';
+  }
+
+  function marketProducts(meta) {
+    return D.PRODUCTS.filter(function (p) { return !meta || R.allowed(meta, p.id); });
+  }
+
   var api = { _test: { tradeMarks: tradeMarks, checkOrder: checkOrder, newsMonths: newsMonths, warnings: warnings,
     canStart: canStart, shouldSave: shouldSave, resetOutcome: resetOutcome, fontUrls: fontUrls, joinInput: joinInput, joinMessage: joinMessage,
-    storageAction: storageAction, storageRecordAction: storageRecordAction, syncNotice: syncNotice } };
+    storageAction: storageAction, storageRecordAction: storageRecordAction, syncNotice: syncNotice, advanceControl: advanceControl,
+    metaUpdate: metaUpdate, marketBehind: marketBehind, metaRetry: metaRetry, leaveMessage: leaveMessage, marketProducts: marketProducts } };
   if (node) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { app: api });
   if (typeof document === 'undefined') return;
@@ -176,7 +246,7 @@
     // 授業用の保存領域を開けなくても、1 人ではじめる画面は使える。
   }
   var store, broken, clearFailed, unavailable, hasSavedRecord, soloState;
-  var game, market, classroom, sync, syncStatus;
+  var game, market, classroom, sync, syncStatus, stopMeta, retryMeta, metaError, savesPending, newNewsMonth;
   var resumeFailed = false, joinError = '';
   var ui = { tab: 'home', productId: null, lesson: null, summary: false, dialog: null, newsFrom: 0, notice: '' };
 
@@ -193,19 +263,129 @@
 
   function setGame(state) {
     game = state;
-    market = MK.generateMarket(game.seed, game.months);
+    buildMarket();
     resetNews();
+  }
+
+  function buildMarket() {
+    market = classroom
+      ? MK.generateMarket(classroom.meta.seed, classroom.meta.months, R.marketOptions(classroom.meta))
+      : MK.generateMarket(game.seed, game.months);
   }
 
   function resetNews() { ui.newsFrom = game ? Math.max(0, game.month - 5) : 0; }
 
-  function lostSeat() { return !!sync && (syncStatus === 'lost' || syncStatus === 'left'); }
-  function waiting() { return classroom && classroom.meta.pace !== 'student'; }
+  function lostSeat() { return !!sync && (syncStatus === 'lost' || syncStatus === 'left' || syncStatus === 'closed'); }
+  function canBuy(id) { return !classroom || R.allowed(classroom.meta, id); }
+
+  function marketWaiting() { return classroom && marketBehind(game, classroom.meta); }
+
+  function stopRoomMeta() {
+    if (stopMeta) stopMeta();
+    if (retryMeta) retryMeta.stop();
+    stopMeta = retryMeta = null;
+  }
+
+  function adoptRecordMeta(record) {
+    var next = R.newerMeta(classroom.meta, record.meta);
+    if (next === classroom.meta || !sync.setMeta(next)) return;
+    classroom.meta = next;
+    buildMarket();
+  }
+
+  function recordNews(previousMeta) {
+    var nextMeta = classroom.meta;
+    if (previousMeta === nextMeta) return;
+    var update = metaUpdate(game, previousMeta, nextMeta);
+    if (update.news) newNewsMonth = game.month + update.count;
+  }
+
+  function checkMarket(wasWaiting) {
+    var waiting = marketWaiting();
+    if (waiting && ui.dialog) ui.dialog.close();
+    if (retryMeta) {
+      if (waiting && !wasWaiting) void retryMeta.run();
+      else retryMeta.schedule();
+    }
+    return waiting !== wasWaiting;
+  }
+
+  function watchRoomMeta(active) {
+    var path = R.paths.meta(classroom.room);
+    function receive(meta) {
+      if (active !== sync || lostSeat()) return;
+      if (!meta || meta.closed) {
+        reportSync(active, 'closed');
+        return;
+      }
+      if (R.validateMeta(meta).length) {
+        fail({ code: 'invalid' });
+        return;
+      }
+
+      var previous = classroom.meta, before = game, wasWaiting = marketWaiting();
+      game = active.latest(game, adoptRecordMeta);
+      // 別のタブが先に受け取った月やニュースを、遅れて届いた値で戻さない。
+      if (R.newerMeta(meta, classroom.meta) === meta && active.setMeta(meta)) {
+        classroom.meta = meta;
+      }
+      var nextMeta = classroom.meta;
+      metaError = '';
+      var update = metaUpdate(game, previous, nextMeta, ui.dialog && ui.dialog.month);
+      if (update.marketChanged) buildMarket();
+      var closedDialog = !!ui.dialog && (update.closeDialog || game.finished || marketWaiting());
+      if (closedDialog) ui.dialog.close();
+      if (update.count) {
+        var next = game;
+        for (var i = 0; i < update.count; i++) next = PF.advance(next, market);
+        save(next);
+      }
+      if (update.news) newNewsMonth = game.month;
+      if (game.month !== before.month) resetNews();
+      var waitingChanged = checkMarket(wasWaiting);
+      var advanced = game.month > before.month && nextMeta.pace !== 'student';
+      if (advanced && game.finished) navigate('home');
+      else if (game !== before || update.marketChanged || waitingChanged || previous.month !== nextMeta.month ||
+          previous.pace !== nextMeta.pace || previous.name !== nextMeta.name ||
+          JSON.stringify(previous.products) !== JSON.stringify(nextMeta.products)) show(closedDialog);
+      else updateNotices();
+      if (advanced || update.closeDialog) announceTeacherAdvance(closedDialog);
+    }
+
+    function fail(error) {
+      if (active !== sync || lostSeat()) return;
+      if (error.code === 'permission' || error.code === 'auth') reportSync(active, 'closed');
+      else {
+        metaError = joinMessage('network');
+        retryMeta.schedule();
+        updateNotices();
+      }
+    }
+
+    retryMeta = metaRetry(function () { return cloud.get(path); }, receive, fail, function () {
+      return active === sync && !lostSeat() && (metaError || marketWaiting());
+    }, root);
+    var stop = S.watchMeta(cloud, classroom.room, receive, fail);
+    if (lostSeat()) stop();
+    else {
+      stopMeta = stop;
+      if (marketWaiting()) void retryMeta.run();
+      else retryMeta.schedule();
+    }
+  }
+
+  function announceTeacherAdvance(closedDialog) {
+    var message = '先生が月を進めました。' + game.month + 'か月目です。';
+    if (closedDialog) message += '月が進んだので、売買の画面を閉じました。';
+    toast(message);
+  }
 
   function reportSync(active, status) {
-    if (active !== sync || syncStatus === 'left') return;
+    if (active !== sync || lostSeat()) return;
     syncStatus = status;
     if (lostSeat()) {
+      stopRoomMeta();
+      if (ui.dialog) ui.dialog.close();
       document.querySelectorAll('[data-room-action]').forEach(function (control) { control.disabled = true; });
     }
     updateNotices();
@@ -220,6 +400,9 @@
 
   function enterRoom(result) {
     classroom = result;
+    metaError = result.offline ? joinMessage('network') : '';
+    savesPending = 0;
+    newNewsMonth = null;
     setGame(result.state);
     var options = {
       room: result.room, no: result.no, storage: storage, meta: result.meta, locks: navigator.locks
@@ -235,14 +418,17 @@
       active.flush().then(function (status) { reportSync(active, status); });
     }
     navigate(game.tutorialDone ? 'home' : 'learn', game.tutorialDone ? null : { lesson: 0 });
+    watchRoomMeta(active);
   }
 
   function leaveRoom() {
-    if (!root.confirm('授業から出ますか？記録は残り、同じコードと番号でもどれます。')) return;
+    var status = sync.status();
+    if (!root.confirm(leaveMessage(sync.memoryOnly(), savesPending > 0 || status === 'pending' || status === 'toobig'))) return;
     try { L.session.leave(storage); } catch (error) {
       toast('この端末に保存した参加の印を消せませんでした。');
       return;
     }
+    stopRoomMeta();
     classroom = sync = game = market = null;
     resumeFailed = false;
     joinError = '';
@@ -253,8 +439,11 @@
   function withLatestState(action) {
     var previous = game;
     if (classroom) {
-      game = sync.latest(game);
+      var previousMeta = classroom.meta, wasWaiting = marketWaiting();
+      game = sync.latest(game, adoptRecordMeta);
       if (game.month !== previous.month) resetNews();
+      recordNews(previousMeta);
+      if (checkMarket(wasWaiting) || classroom.meta !== previousMeta) show(false);
     }
     return action(game !== previous);
   }
@@ -264,7 +453,9 @@
     game = next;
     if (sync) {
       var active = sync;
+      savesPending++;
       return active.save(next).then(function (result) {
+        if (active === sync) savesPending--;
         reportSync(active, result.status);
         return result.local;
       });
@@ -399,6 +590,7 @@
 
   function home() {
     var parts = assetParts();
+    var control = advanceControl(game, classroom && classroom.meta);
     var news = MK.newsAt(market, game.month);
     return [h('h1', { class: 'sr-only', text: 'ホーム' }),
       h('section', { class: 'card hero' }, [
@@ -414,12 +606,13 @@
           game.finished ? h('p', { class: 'notice finish-notice', text: 'シミュレーションは終わりました。' }) : null,
           game.finished
             ? button('btn btn-primary btn-big', 'まとめを見る', function () { navigate('home', { summary: true }); })
-            : waiting() ? h('div', { class: 'wait', text: '先生が月を進めるのを待っています' })
-              : classroomAction('btn btn-primary btn-big', '次の月へ進む', advance)
+            : control === 'button' ? classroomAction('btn btn-primary btn-big', '次の月へ進む', advance, marketWaiting())
+              : h('div', { class: 'wait', text: control === 'wait-teacher'
+                ? '先生が月を進めるのを待っています' : '先生が決めた月まで進みました。先生を待っています' })
         ])
       ]),
       warnings(val).map(function (message) { return h('p', { class: 'notice', text: message }); }),
-      card('今月のニュース', monthLabel(game.month), news.length ? news.map(newsItem) : [h('p', { class: 'empty', text: '今月は大きなニュースはありません。' })]),
+      card('今月のニュース', monthLabel(game.month), currentNewsNotice().concat(news.length ? news.map(newsItem) : [h('p', { class: 'empty', text: '今月は大きなニュースはありません。' })])),
       card('資産の推移', null, [
         chartBox(assetChart),
         dataTable('総資産', assetPoints(), yen)
@@ -448,26 +641,34 @@
   }
 
   function advance() {
-    if (lostSeat() || waiting()) return;
+    if (lostSeat() || marketWaiting() || (classroom && !R.canAdvance(game, classroom.meta))) return;
     var month = game.month;
     withLatestState(function () {
       if (game.month > month) {
         show(false);
-        document.querySelector('.hero button').focus();
+        focusAdvanceControl();
         return;
       }
+      if (marketWaiting() || (classroom && !R.canAdvance(game, classroom.meta))) return;
       save(PF.advance(game, market));
       resetNews();
       show(false);
-      document.querySelector('.hero button').focus();
+      focusAdvanceControl();
       toast(game.month + 'か月目になりました');
     });
   }
 
+  function focusAdvanceControl() {
+    var control = document.querySelector('.hero button:not(:disabled), .hero .wait');
+    if (control && control.matches('.wait')) focusHeading(control, true);
+    else if (control) control.focus();
+  }
+
   function marketView() {
     var out = [h('h1', { class: 'page-title', text: 'マーケット' }), h('p', { class: 'lead', text: '商品をえらぶと、説明とグラフが見られます。▲▼ は前の月からの変化です。' })];
+    var products = marketProducts(classroom && classroom.meta);
     D.TYPES.forEach(function (t) {
-      var rows = D.PRODUCTS.filter(function (p) { return p.type === t.id; }).map(function (p) {
+      var rows = products.filter(function (p) { return p.type === t.id; }).map(function (p) {
         var now = MK.priceAt(market, p.id, game.month);
         return h('button', { class: 'row', click: function () { openProduct(p.id); } }, [
           h('div', {}, [
@@ -480,6 +681,7 @@
           ])
         ]);
       });
+      if (!rows.length) return;
       out.push(h('section', { class: 'card' }, [
         h('h2', { class: 'group-title' }, [h('span', { class: 'dot', style: 'background:' + t.color }), t.name]),
         h('p', { class: 'row-sub', text: t.desc }),
@@ -514,8 +716,8 @@
             h('h1', { class: 'page-title', text: p.name }),
             h('div', {}, [h('span', { class: 'detail-price num', text: price(p, now) }), h('span', { class: 'row-sub', text: ' / 1' + p.unit + '　前の月から ' }), chg(MK.changePct(market, p.id, game.month - 1, game.month))])
           ]),
-          h('div', { class: 'btn-row' }, [classroomAction('btn btn-buy btn-big', '買う', function (e) { trade('buy', p, e.currentTarget); }, game.finished),
-            classroomAction('btn btn-sell btn-big', '売る', function (e) { trade('sell', p, e.currentTarget); }, game.finished || !hold)])
+          h('div', { class: 'btn-row' }, [canBuy(p.id) ? classroomAction('btn btn-buy btn-big', '買う', function (e) { trade('buy', p, e.currentTarget); }, game.finished || marketWaiting()) : null,
+            classroomAction('btn btn-sell btn-big', '売る', function (e) { trade('sell', p, e.currentTarget); }, game.finished || !hold || marketWaiting())])
         ]),
         hold ? h('p', { style: 'margin-top:12px;border-top:1px solid var(--line);padding-top:12px' }, ['持っている数 ' + hold.qty + p.unit + '　平均の買値 ' + price(p, hold.avgCost) + '　増減 ' + signYen(hold.pnl) + ' ', chg(hold.pnlPct)]) : null
       ]),
@@ -547,12 +749,18 @@
     ];
   }
 
+  function currentNewsNotice() {
+    return classroom && newNewsMonth === game.month
+      ? [h('p', { class: 'notice', role: 'status', text: '新しいニュースが出ました。' })] : [];
+  }
+
   function newsView() {
     var out = [h('h1', { class: 'page-title', text: 'ニュース' }), h('p', { class: 'lead', text: 'ニュースを読んで、どの商品に関係しそうか考えてみよう。ニュースのとおりに価格が動くとはかぎりません。' })];
     newsMonths(game, ui.newsFrom).forEach(function (m) {
       var list = MK.newsAt(market, m);
       out.push(h('div', { class: 'month-head', text: monthLabel(m) + (m === game.month ? '（今月）' : '') }));
-      out.push(h('section', { class: 'card' }, list.length ? list.map(newsItem) : [h('p', { class: 'row-sub', text: '大きなニュースはありませんでした。' })]));
+      var items = list.length ? list.map(newsItem) : [h('p', { class: 'row-sub', text: '大きなニュースはありませんでした。' })];
+      out.push(h('section', { class: 'card' }, m === game.month ? currentNewsNotice().concat(items) : items));
     });
     if (ui.newsFrom > -C.HISTORY) {
       out.push(h('div', {}, [button('btn', 'もっと前のニュースを見る', function () {
@@ -787,10 +995,11 @@
   ];
 
   function trade(side, p, opener) {
-    if (ui.dialog || lostSeat()) return;
+    if (ui.dialog || lostSeat() || marketWaiting() || (side === 'buy' && !canBuy(p.id))) return;
     clearToast();
     var dialog = { side: side, productId: p.id, no: PF.nextNo(game), month: game.month };
     dialog.close = close;
+    dialog.update = update;
     ui.dialog = dialog;
     var buying = side === 'buy';
     var verb = buying ? '買う' : '売る';
@@ -865,7 +1074,7 @@
       amount.textContent = qty === null ? '―' : yen(MK.priceAt(market, p.id, game.month) * qty);
       cash.textContent = validAmount ? yen(preview.state.cash) : '―';
       counter.textContent = note.value.length + ' / ' + C.NOTE_MAX;
-      confirm.disabled = !checked.ok || lostSeat();
+      confirm.disabled = !checked.ok || lostSeat() || marketWaiting() || (buying && !canBuy(p.id));
       error.textContent = checked.ok ? '' : F.errorText(checked.error, side);
       minus.disabled = max < 1 || qty === 1;
       plus.disabled = max < 1 || qty >= max;
@@ -878,15 +1087,18 @@
     function close() {
       ui.dialog = null;
       overlay.remove();
-      app.inert = false;
-      opener.focus();
+      document.querySelector('.app').inert = false;
+      var control = opener.isConnected ? opener : document.querySelector('.detail-head .btn-' + side);
+      if (control && !control.disabled) control.focus();
+      else focusHeading(document.querySelector('main h1'), true);
     }
     async function submit() {
-      if (ui.dialog !== dialog || lostSeat()) return;
+      if (ui.dialog !== dialog || lostSeat() || marketWaiting() || (buying && !canBuy(p.id))) return;
       var form = input();
       var order;
       var active = sync;
       var saved = withLatestState(function () {
+        if (ui.dialog !== dialog || marketWaiting() || (buying && !canBuy(p.id))) return;
         if (classroom && game.month !== dialog.month) {
           close();
           show(false);
@@ -908,10 +1120,11 @@
       close();
       show(false);
       var replacement = document.querySelector('.detail-head .btn-' + side);
-      if (replacement.disabled) replacement = document.querySelector('.detail-head .btn-buy');
-      replacement.focus();
+      if (!replacement || replacement.disabled) replacement = document.querySelector('.detail-head .btn-buy:not(:disabled)');
+      if (replacement) replacement.focus();
+      else focusHeading(document.querySelector('main h1'), true);
       var local = await saved;
-      if (active !== sync) return;
+      if (active !== sync || game.month !== dialog.month) return;
       toast(p.name + 'を ' + order.qty.toLocaleString('ja-JP') + p.unit + (buying ? '買いました。' : '売りました。') +
         (local ? '理由は「記録」に残りました。' : 'この端末には保存できていません。'));
     }
@@ -942,6 +1155,7 @@
       var memoryOnly = sync.memoryOnly();
       var message = syncNotice({ status: syncStatus, memoryOnly: memoryOnly });
       if (message) notices.appendChild(h('p', { class: 'notice', role: 'status', text: message }));
+      if (metaError && !message) notices.appendChild(h('p', { class: 'notice', role: 'status', text: metaError }));
       if (memoryOnly) notices.appendChild(storageNotice());
       return;
     }
@@ -1014,7 +1228,9 @@
       })) : null,
       main
     ]);
+    app.inert = !!ui.dialog;
     appRoot.replaceChildren(app);
+    if (ui.dialog) ui.dialog.update();
     updateNotices();
     drawCharts();
     if (moveFocus) {
@@ -1030,33 +1246,51 @@
     resizeTimer = setTimeout(drawCharts, 150);
   });
   root.addEventListener('storage', function (event) {
-    if (event.storageArea !== storage || !classroom || syncStatus === 'left') return;
-    if (sync.memoryOnly()) {
-      updateNotices();
-      return;
-    }
+    if (event.storageArea !== storage || !classroom || lostSeat()) return;
     var action = storageAction(event, classroom);
     if (action === 'left') {
       syncStatus = 'left';
+      stopRoomMeta();
       if (ui.dialog) ui.dialog.close();
       show(false);
     } else if (action === 'reload') {
-      var record = S.localRecord(storage, classroom.room, classroom.no, classroom.meta);
-      var recordAction = storageRecordAction(record, game);
-      if (recordAction === 'ignore') return;
-      if (!lostSeat()) syncStatus = S.recordStatus(record);
-      if (recordAction === 'status') {
+      if (sync.memoryOnly()) {
         updateNotices();
         return;
       }
+      var record = S.localRecord(storage, classroom.room, classroom.no, classroom.meta);
+      var recordAction = storageRecordAction(record, game);
+      if (recordAction === 'ignore') return;
+      syncStatus = S.recordStatus(record);
+      var previousMeta = classroom.meta, wasWaiting = marketWaiting();
+      adoptRecordMeta(record);
+      if (recordAction === 'status') {
+        recordNews(previousMeta);
+        if (checkMarket(wasWaiting) || classroom.meta !== previousMeta) show(false);
+        else updateNotices();
+        return;
+      }
+      var closedDialog = !!ui.dialog;
+      var teacherAdvanced = classroom.meta.pace !== 'student' && record.state.month > game.month;
       if (ui.dialog) ui.dialog.close();
       game = record.state;
+      recordNews(previousMeta);
+      checkMarket(wasWaiting);
       resetNews();
-      show(false);
-      toast('ほかのタブで記録が変わりました。新しい記録を表示します。');
+      if (teacherAdvanced) {
+        if (game.finished) navigate('home');
+        else show(closedDialog);
+        announceTeacherAdvance(closedDialog);
+      } else {
+        show(false);
+        toast('ほかのタブで記録が変わりました。新しい記録を表示します。');
+      }
     }
   });
-  root.addEventListener('online', flushRoom);
+  root.addEventListener('online', function () {
+    flushRoom();
+    if (retryMeta) void retryMeta.run();
+  });
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') flushRoom();
   });
