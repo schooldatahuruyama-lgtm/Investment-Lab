@@ -476,3 +476,61 @@ test('UID が変わるログインで監視を止め、同じ UID の再ログ�
   assert.equal(sources[1].closed, true);
   assert.deepEqual(errors, ['auth', 'auth']);
 });
+
+test('条件つき書きこみは ETag を送り、412 なら GET からやり直す', async () => {
+  const { client, calls, responses } = setup();
+  const tagged = (value, etag) => ({ ...reply(value), headers: new Headers({ ETag: etag }) });
+  responses.push(reply(login), tagged(1, '"one"'), reply(null, 412), tagged(3, '"three"'), reply(4));
+  await client.signInAnonymously();
+  const seen = [];
+  assert.equal(await client.change('counter', value => {
+    seen.push(value);
+    return value + 1;
+  }), 4);
+  assert.deepEqual(seen, [1, 3]);
+  assert.deepEqual(calls.slice(1).map(({ method, headers, body }) => [method, headers, body]), [
+    ['GET', { 'X-Firebase-ETag': 'true' }, undefined],
+    ['PUT', { 'Content-Type': 'application/json', 'if-match': '"one"' }, '2'],
+    ['GET', { 'X-Firebase-ETag': 'true' }, undefined],
+    ['PUT', { 'Content-Type': 'application/json', 'if-match': '"three"' }, '4']
+  ]);
+});
+
+test('条件つき書きこみは 5 回競合すると network で失敗する', async () => {
+  const { client, calls, responses } = setup();
+  responses.push(reply(login));
+  await client.signInAnonymously();
+  for (let i = 0; i < 5; i++) {
+    responses.push({ ...reply(i), headers: new Headers({ ETag: '"' + i + '"' }) }, reply(null, 412));
+  }
+  const seen = [];
+  await assert.rejects(client.change('counter', value => {
+    seen.push(value);
+    return value + 1;
+  }), { code: 'network' });
+  assert.deepEqual(seen, [0, 1, 2, 3, 4]);
+  assert.equal(calls.length, 11);
+});
+
+test('条件つき書きこみで更新を中止したときは PUT を送らない', async () => {
+  const { client, calls, responses } = setup();
+  const tagged = { ...reply(1), headers: new Headers({ ETag: '"one"' }) };
+  const error = new Error('中止');
+  responses.push(reply(login), tagged, tagged, tagged, reply(1));
+  await client.signInAnonymously();
+  await assert.rejects(client.change('counter', () => { throw error; }), actual => actual === error);
+  assert.equal(await client.change('counter', () => undefined), 1);
+  await assert.rejects(client.change('counter', () => null), { code: 'invalid' });
+  await assert.rejects(client.change('counter', () => 2), { code: 'network' });
+  assert.deepEqual(calls.slice(1).map(call => call.method), ['GET', 'GET', 'GET', 'GET']);
+});
+
+test('条件つき書きこみは GET と PUT の拒否や設定不足を報告する', async () => {
+  const { client, responses } = setup();
+  responses.push(reply(login), reply(null, 403),
+    { ...reply(1), headers: new Headers({ ETag: '"one"' }) }, reply(null, 403));
+  await client.signInAnonymously();
+  await assert.rejects(client.change('counter', () => 2), { code: 'permission' });
+  await assert.rejects(client.change('counter', () => 2), { code: 'permission' });
+  await assert.rejects(setup({ apiKey: '' }).client.change('counter', () => 2), { code: 'config' });
+});

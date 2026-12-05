@@ -3,11 +3,16 @@
   'use strict';
   var node = typeof module !== 'undefined' && module.exports;
   var R = node ? require('./room.js') : root.InvestLab.room;
+  var MK = node ? require('./market.js') : root.InvestLab.market;
   var paths = R.paths;
   var currentKey = 'investlab.room.current.v1';
   var sendQueues = new WeakMap();
 
-  function fail(code) { throw Object.assign(new Error(code), { code: code }); }
+  function fail(code, reason) {
+    var error = Object.assign(new Error(code), { code: code });
+    if (reason !== undefined) error.reason = reason;
+    throw error;
+  }
   function time(now) { return typeof now === 'function' ? now() : now == null ? Date.now() : now; }
 
   function read(storage, key) {
@@ -210,7 +215,19 @@
       return { local: local, status: await enqueue() };
     }
 
-    return { save: save, flush: flush, latest: latest, memoryOnly: function () { return memoryOnly; }, status: function () { return status; } };
+    function setMeta(next) {
+      if (!meta || R.validateMeta(next).length || ['owner', 'code', 'seed', 'months', 'cash', 'createdAt'].some(function (field) {
+        return next[field] !== meta[field];
+      })) return false;
+      var stored = memoryOnly ? currentRecord : parseRecord(readText(), meta) || currentRecord;
+      if (!stored) return false;
+      meta = next;
+      currentRecord = Object.assign({}, stored, { meta: meta });
+      if (!memoryOnly && !writeRecord(storage, room, no, currentRecord)) memoryOnly = true;
+      return true;
+    }
+
+    return { save: save, setMeta: setMeta, flush: flush, latest: latest, memoryOnly: function () { return memoryOnly; }, status: function () { return status; } };
   }
 
   function leave(storage) { if (storage) storage.removeItem(currentKey); }
@@ -234,7 +251,18 @@
     var uid = teacher(cloud);
     var now = time(options.now);
     var random = options.random || R.secureRandom;
-    if (typeof options.name !== 'string') fail('invalid');
+    var pace = options.pace === undefined ? 'student' : options.pace;
+    if (typeof options.name !== 'string' || (pace !== 'teacher' && pace !== 'student')) fail('invalid');
+    var products;
+    if (options.products !== undefined) {
+      var ids = R.productIds({});
+      if (!Array.isArray(options.products) || !options.products.length ||
+          Array.from(options.products).some(function (id) { return !ids.includes(id); })) fail('invalid');
+      var selected = new Set(options.products);
+      if (selected.size < ids.length) {
+        products = Object.fromEntries(Array.from(selected, function (id) { return [id, true]; }));
+      }
+    }
     for (var i = 0; i < 5; i++) {
       var code = R.makeCode(random);
       if (await cloud.get(paths.code(code))) continue;
@@ -242,9 +270,9 @@
       if (await cloud.get(paths.meta(room))) continue;
       var meta = R.newMeta({
         owner: uid, name: options.name, code: code, seed: Math.floor(random() * 4294967296),
-        months: options.months, cash: options.cash, pace: 'student', now: now, keepUntil: keepUntil(options.keep, now)
+        months: options.months, cash: options.cash, pace: pace, products: products,
+        now: now, keepUntil: keepUntil(options.keep, now)
       });
-      meta.month = meta.months;
       if (R.validateMeta(meta).length) fail('invalid');
       var updates = {};
       updates[paths.code(code)] = { room: room };
@@ -258,6 +286,40 @@
       }
     }
     fail('invalid');
+  }
+
+  function validateTeacherMeta(meta, uid) {
+    if (!meta) fail('code');
+    if (meta.owner !== uid) fail('permission');
+    if (R.validateMeta(meta).length) fail('invalid');
+  }
+
+  async function advanceTo(cloud, room, month) {
+    var uid = teacher(cloud);
+    return cloud.change(paths.meta(room), function (meta) {
+      validateTeacherMeta(meta, uid);
+      if (!Number.isInteger(month) || month > meta.months) fail('invalid');
+      if (month <= meta.month) return undefined;
+      return Object.assign({}, meta, { month: month });
+    });
+  }
+
+  async function forceNews(cloud, room, month, newsId) {
+    var uid = teacher(cloud);
+    return cloud.change(paths.meta(room), function (meta) {
+      validateTeacherMeta(meta, uid);
+      if (meta.month !== month) fail('stale');
+      var result = R.addForced(meta, newsId, MK.generateMarket(meta.seed, meta.months, R.marketOptions(meta)));
+      if (!result.ok) fail('invalid', result.reason);
+      return Object.assign({}, meta, { forced: result.forced });
+    });
+  }
+
+  function watchMeta(cloud, room, onMeta, onError) {
+    return cloud.watch(paths.meta(room), function (meta) {
+      if (meta === null || !R.validateMeta(meta).length) onMeta(meta);
+      else if (onError) onError({ code: 'invalid' });
+    }, onError);
   }
 
   async function listRooms(cloud, now) {
@@ -315,6 +377,7 @@
   var api = {
     currentKey: currentKey, localRecord: localRecord, latestState: latestState, recordStatus: recordStatus, join: join, resume: resume, createSync: createSync, leave: leave, keepUntil: keepUntil,
     createRoom: createRoom, listRooms: listRooms, deleteRoom: deleteRoom, watchRoom: watchRoom,
+    advanceTo: advanceTo, forceNews: forceNews, watchMeta: watchMeta,
     loadStudent: loadStudent, releaseSeat: releaseSeat
   };
   if (node) module.exports = api;

@@ -4,6 +4,7 @@
   var node = typeof module !== 'undefined' && module.exports;
   var config = node ? require('./config.js') : root.InvestLab.config;
   var data = node ? require('./data.js') : root.InvestLab.data;
+  var market = node ? require('./market.js') : root.InvestLab.market;
   var portfolio = node ? require('./portfolio.js') : root.InvestLab.portfolio;
   var store = node ? require('./store.js') : root.InvestLab.store;
   var STATE_MAX = 200000;
@@ -41,9 +42,13 @@
   function newMeta(options) {
     var meta = {
       owner: options.owner, name: options.name.trim(), code: options.code, seed: options.seed,
-      months: options.months, cash: options.cash, pace: options.pace, month: 0,
+      months: options.months, cash: options.cash, pace: options.pace,
+      month: options.pace === 'student' ? options.months : 0,
       createdAt: options.now, expiresAt: options.keepUntil, closed: false
     };
+    if (Number.isInteger(options.month) && options.month >= 0 && options.month <= options.months) {
+      meta.month = options.month;
+    }
     if (options.products !== undefined) meta.products = options.products;
     return meta;
   }
@@ -66,7 +71,48 @@
         Array.isArray(meta.products) || Object.keys(meta.products).some(function (id) {
           return !data.product(id) || meta.products[id] !== true;
         }))) errors.push('products');
+    if (meta.forced !== undefined && !validForced(meta.forced, meta.months)) errors.push('forced');
     return errors;
+  }
+
+  function validForced(forced, months) {
+    if (!forced || typeof forced !== 'object') return false;
+    var normalized = market.normalizeForced(forced, months);
+    return Object.keys(forced).every(function (month) {
+      var value = forced[month];
+      if (Array.isArray(forced) && value == null) return true;
+      if (!Object.prototype.hasOwnProperty.call(normalized, month)) return false;
+      var keys = Object.keys(value);
+      return keys.length === normalized[month].length &&
+        (!Array.isArray(value) || value.length === keys.length) &&
+        keys.every(function (key, i) { return key === String(i); });
+    });
+  }
+
+  function marketOptions(meta) {
+    return { forced: market.normalizeForced(meta.forced, meta.months) };
+  }
+
+  function addForced(meta, newsId, currentMarket) {
+    if (meta.month >= meta.months) return { ok: false, reason: 'finished' };
+    if (!data.NEWS.some(function (tpl) { return tpl.id === newsId; })) return { ok: false, reason: 'unknown' };
+    var forced = marketOptions(meta).forced;
+    var ids = forced[meta.month] || [];
+    if (ids.indexOf(newsId) !== -1 || market.newsAt(currentMarket, meta.month).some(function (item) {
+      return item.id === newsId;
+    })) return { ok: false, reason: 'duplicate' };
+    if (ids.length >= market.MAX_FORCED) return { ok: false, reason: 'full' };
+    forced[meta.month] = ids.concat(newsId);
+    return { ok: true, forced: forced };
+  }
+
+  function catchUp(state, meta) {
+    if (state.finished || (meta.pace !== 'teacher' && meta.pace !== 'auto')) return 0;
+    return Math.max(0, Math.min(meta.month, meta.months) - state.month);
+  }
+
+  function canAdvance(state, meta) {
+    return meta.pace === 'student' && state.month < meta.month && !state.finished;
   }
 
   function productIds(meta) {
@@ -125,10 +171,12 @@
   }
 
   var api = {
-    STATE_MAX: STATE_MAX,
+    STATE_MAX: STATE_MAX, MAX_FORCED: market.MAX_FORCED,
     CODE_CHARS: CODE_CHARS, secureRandom: secureRandom, normalizeCode: normalizeCode, parseSeatNo: parseSeatNo,
     makeCode: function (random) { return randomText(CODE_CHARS, 6, random); },
     makeRoomId: function (random) { return randomText('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 20, random); },
+    marketOptions: marketOptions, addForced: addForced, catchUp: catchUp, canAdvance: canAdvance,
+    allowed: function (meta, productId) { return productIds(meta).indexOf(productId) !== -1; },
     newMeta: newMeta, validateMeta: validateMeta, productIds: productIds, paths: paths, unpackState: unpackState,
     newState: function (meta) { return portfolio.newGame({ seed: meta.seed, months: meta.months, cash: meta.cash }); },
     packState: function (state, now) { return { state: JSON.stringify(state), updatedAt: now }; },

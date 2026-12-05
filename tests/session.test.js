@@ -5,6 +5,7 @@ const room = require('../js/room.js');
 const session = require('../js/session.js');
 const portfolio = require('../js/portfolio.js');
 const market = require('../js/market.js');
+const { NEWS, PRODUCTS } = require('../js/data.js');
 
 const paths = room.paths;
 const currentKey = 'investlab.room.current.v1';
@@ -649,4 +650,158 @@ test('別々の送信キューから同じ席に送っても、先の通信を�
   assert.deepEqual(sentWhileWaiting, [first]);
   assert.deepEqual(sent, [first, latest]);
   assert.deepEqual(JSON.parse((await f.record()).state), latest);
+});
+
+test('先生が進めるルームの作成と月の更新', async () => {
+  const { teacher, a, meta: studentMeta } = await setup();
+  assert.equal(studentMeta.pace, 'student');
+  assert.equal(studentMeta.month, 12);
+  const products = ['d_teiki'];
+  const { room: id, meta } = await session.createRoom(teacher, {
+    ...settings, pace: 'teacher', products, random: () => 0.5
+  });
+  assert.equal(meta.pace, 'teacher');
+  assert.equal(meta.month, 0);
+  assert.deepEqual(meta.products, { d_teiki: true });
+  await assert.rejects(session.createRoom(teacher, { ...settings, pace: 'auto' }), { code: 'invalid' });
+  const results = await Promise.all([session.advanceTo(teacher, id, 1), session.advanceTo(teacher, id, 1)]);
+  assert.deepEqual(results.map(result => result.month), [1, 1]);
+  assert.equal((await session.advanceTo(teacher, id, 0)).month, 1);
+  for (const month of [13, 1.5, '2']) await assert.rejects(session.advanceTo(teacher, id, month), { code: 'invalid' });
+  assert.equal((await session.advanceTo(teacher, id, 12)).month, 12);
+  await a.signInAnonymously();
+  await assert.rejects(session.advanceTo(a, id, 12), { code: 'permission' });
+});
+
+test('当月の先生のニュースを書き、メタデータの変更と削除を監視する', async () => {
+  const { teacher, a } = await setup();
+  const { room: id, meta } = await session.createRoom(teacher, {
+    ...settings, pace: 'teacher', random: () => 0.5
+  });
+  const values = [], errors = [];
+  const stop = session.watchMeta(teacher, id, value => values.push(value), error => errors.push(error));
+  try {
+    assert.equal(values[0].month, 0);
+    const base = market.generateMarket(meta.seed, meta.months);
+    const idsAt = month => NEWS.filter(tpl => !market.newsAt(base, month).some(item => item.id === tpl.id))
+      .map(tpl => tpl.id);
+    const [firstAtZero] = idsAt(0);
+    assert.deepEqual((await session.forceNews(teacher, id, 0, firstAtZero)).forced, { 0: [firstAtZero] });
+    await session.advanceTo(teacher, id, 1);
+    assert.equal(values.at(-1).month, 1);
+    const [first, second, third, fourth] = idsAt(1);
+    await assert.rejects(session.forceNews(teacher, id, 0, first), { code: 'stale' });
+    await assert.rejects(session.forceNews(teacher, id, 1, 'unknown'), { code: 'invalid', reason: 'unknown' });
+    for (const newsId of [first, second, third]) await session.forceNews(teacher, id, 1, newsId);
+    assert.deepEqual(values.at(-1).forced, { 0: [firstAtZero], 1: [first, second, third] });
+    await assert.rejects(session.forceNews(teacher, id, 1, first), { code: 'invalid', reason: 'duplicate' });
+    await assert.rejects(session.forceNews(teacher, id, 1, fourth), { code: 'invalid', reason: 'full' });
+    await a.signInAnonymously();
+    await assert.rejects(session.forceNews(a, id, 1, fourth), { code: 'permission' });
+    await session.advanceTo(teacher, id, 12);
+    await assert.rejects(session.forceNews(teacher, id, 12, fourth), { code: 'invalid', reason: 'finished' });
+    await teacher.set(paths.meta(id) + '/forced/12', ['unknown']);
+    assert.deepEqual(errors, [{ code: 'invalid' }]);
+    await session.deleteRoom(teacher, id);
+    assert.equal(values.at(-1), null);
+  } finally {
+    stop();
+  }
+});
+
+test('同期のメタデータだけを更新し、メモリ専用の記録は端末に書かない', async () => {
+  const env = await setup();
+  const joined = await env.join();
+  const record = { meta: joined.meta, state: buy(joined.state), pending: true, syncedAt: 42 };
+  env.local.setItem(env.key, JSON.stringify(record));
+  const sync = env.sync();
+  const next = { ...record.meta, forced: { 0: ['rate_up'] } };
+  assert.equal(sync.setMeta(next), true);
+  assert.deepEqual(JSON.parse(env.local.getItem(env.key)), { ...record, meta: next });
+  assert.equal(sync.status(), 'pending');
+  assert.equal(sync.setMeta({ ...next, code: 'K7M4QX' }), false);
+  assert.deepEqual(JSON.parse(env.local.getItem(env.key)), { ...record, meta: next });
+
+  const memory = session.createSync(env.a, {
+    room: env.id, no: 12, storage: env.local, memoryOnly: true, initial: record, now
+  });
+  const newer = { ...next, forced: { 0: ['rate_down'] } };
+  assert.equal(memory.setMeta(newer), true);
+  assert.deepEqual(memory.latest(), record.state);
+  assert.equal(memory.status(), 'pending');
+  assert.equal(memory.memoryOnly(), true);
+  assert.deepEqual(JSON.parse(env.local.getItem(env.key)), { ...record, meta: next });
+  await memory.save(record.state);
+  assert.deepEqual(JSON.parse(env.local.getItem(env.key)).meta, newer);
+});
+
+test('使える商品を id の配列で指定し、全商品なら保存を省く', async () => {
+  const { teacher } = await setup();
+  for (const products of [[], ['unknown'], ['d_teiki', 'unknown'], { d_teiki: true }, null, Array(1)]) {
+    await assert.rejects(session.createRoom(teacher, { ...settings, products, random: () => 0.5 }),
+      { code: 'invalid' });
+  }
+  const partial = await session.createRoom(teacher, {
+    ...settings, products: ['d_teiki', 'd_teiki'], random: () => 0.5
+  });
+  assert.deepEqual((await teacher.get(paths.meta(partial.room))).products, { d_teiki: true });
+  const all = await session.createRoom(teacher, {
+    ...settings, products: PRODUCTS.map(product => product.id), random: () => 0.75
+  });
+  assert.equal((await teacher.get(paths.meta(all.room))).products, undefined);
+});
+
+test('先生の2画面が同じメタデータから更新するとき、最新の月とニュースで判定し直す', async () => {
+  for (const scenario of ['different', 'duplicate', 'stale', 'full', 'advance']) {
+    const { teacher } = await setup();
+    const { room: id, meta } = await session.createRoom(teacher, {
+      ...settings, pace: 'teacher', random: () => 0.5
+    });
+    const path = paths.meta(id);
+    const base = market.generateMarket(meta.seed, meta.months);
+    const ids = NEWS.filter(tpl => !market.newsAt(base, 0).some(item => item.id === tpl.id))
+      .map(tpl => tpl.id);
+    if (scenario === 'full') {
+      for (const newsId of ids.slice(0, 2)) await session.forceNews(teacher, id, 0, newsId);
+    }
+    const before = await teacher.get(path);
+    const seen = [];
+    let competing;
+    const firstTab = {
+      ...teacher,
+      change: (path, fn) => teacher.change(path, value => {
+        seen.push(value);
+        const next = fn(value);
+        if (seen.length === 1) {
+          if (scenario === 'advance') competing = session.advanceTo(teacher, id, 2);
+          else if (scenario === 'stale') competing = session.advanceTo(teacher, id, 1);
+          else {
+            const index = scenario === 'duplicate' ? 0 : scenario === 'full' ? 2 : 1;
+            competing = session.forceNews(teacher, id, 0, ids[index]);
+          }
+        }
+        return next;
+      })
+    };
+
+    if (scenario === 'advance') {
+      assert.equal((await session.advanceTo(firstTab, id, 1)).month, 2);
+    } else {
+      const result = session.forceNews(firstTab, id, 0, ids[scenario === 'full' ? 3 : 0]);
+      if (scenario === 'different') assert.deepEqual((await result).forced, { 0: [ids[1], ids[0]] });
+      if (scenario === 'duplicate') await assert.rejects(result, { code: 'invalid', reason: 'duplicate' });
+      if (scenario === 'stale') await assert.rejects(result, { code: 'stale' });
+      if (scenario === 'full') await assert.rejects(result, { code: 'invalid', reason: 'full' });
+    }
+    assert.equal(seen.length, 2, scenario);
+    assert.deepEqual(seen[0], before);
+    assert.deepEqual(seen[1], await competing);
+    if (scenario === 'stale') assert.equal((await teacher.get(path)).forced, before.forced);
+    if (scenario === 'full') {
+      assert.deepEqual((await teacher.get(path)).forced, { 0: ids.slice(0, 3) });
+      for (const newsId of ids.slice(3, 5)) {
+        await assert.rejects(session.forceNews(teacher, id, 0, newsId), { code: 'invalid', reason: 'full' });
+      }
+    }
+  }
 });

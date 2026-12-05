@@ -2,7 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const room = require('../js/room.js');
-const { PRODUCTS } = require('../js/data.js');
+const market = require('../js/market.js');
+const { NEWS, PRODUCTS } = require('../js/data.js');
 
 const meta = room.newMeta({
   owner: 'teacher-test', name: ' 練習 ', code: 'K7M4QX', seed: 42,
@@ -29,7 +30,7 @@ test('コードと出席番号の表記ゆれを受け、範囲外の入力を�
 
 test('メタデータの初期値と入力の検査', () => {
   assert.equal(meta.name, '練習');
-  assert.equal(meta.month, 0);
+  assert.equal(meta.month, meta.months);
   assert.equal(meta.createdAt, 1);
   assert.equal(meta.expiresAt, 2);
   assert.deepEqual(room.validateMeta({ ...meta, products: { s_mirai: true } }), []);
@@ -99,4 +100,69 @@ test('端末とサーバーの記録を未送信の変更と同期時刻で選�
   assert.equal(room.choose(local, remote), 'remote');
   assert.equal(room.choose({ ...local, state: { ...state, month: 1 } }, remote), 'local');
   assert.equal(room.choose(local, { ...remote, state: { ...state, month: 1 } }), 'remote');
+});
+
+test('先生のニュースの月、連番、id、重複、件数を検査する', () => {
+  for (const forced of [[], [['rate_up'], null, ['rate_down']], { 0: ['rate_up'] }, { 11: { 0: 'rate_up', 1: 'rate_down' } }]) {
+    assert.deepEqual(room.validateMeta({ ...meta, forced }), []);
+  }
+  for (const forced of [null, { 12: ['rate_up'] }, { '-1': ['rate_up'] }, { '01': ['rate_up'] },
+    { 0: [] }, { 0: { 1: 'rate_up' } }, { 0: ['unknown'] }, { 0: ['rate_up', 'rate_up'] },
+    { 0: ['rate_up', 'rate_down', 'recession', 'unknown'] }, { 0: Array(2).fill('rate_up', 1) }]) {
+    assert.deepEqual(room.validateMeta({ ...meta, forced }), ['forced']);
+  }
+});
+
+test('当月の先生のニュースを追加し、終了、知らない id、重複、上限を区別する', () => {
+  const market = require('../js/market.js');
+  const { NEWS } = require('../js/data.js');
+  const generate = current => market.generateMarket(current.seed, current.months, room.marketOptions(current));
+  const base = generate(meta);
+  const month = base.news.findIndex((items, i) => i >= base.history && items.length) - base.history;
+  const current = { ...meta, month };
+  const original = market.newsAt(base, month);
+  const ids = NEWS.filter(tpl => !original.some(item => item.id === tpl.id)).map(tpl => tpl.id);
+  assert.deepEqual(room.addForced(meta, ids[0], base), { ok: false, reason: 'finished' });
+  assert.deepEqual(room.addForced(current, 'unknown', base), { ok: false, reason: 'unknown' });
+  assert.deepEqual(room.addForced(current, original[0].id, base), { ok: false, reason: 'duplicate' });
+  const first = room.addForced(current, ids[0], base);
+  assert.deepEqual(first, { ok: true, forced: { [month]: [ids[0]] } });
+  assert.equal(current.forced, undefined);
+  const full = { ...current, forced: { [month]: ids.slice(0, room.MAX_FORCED) } };
+  const fullMarket = generate(full);
+  assert.deepEqual(room.addForced(full, ids[0], fullMarket), { ok: false, reason: 'duplicate' });
+  assert.deepEqual(room.addForced(full, ids[3], fullMarket), { ok: false, reason: 'full' });
+});
+
+test('進め方に応じて追いつく回数と生徒の月送りを決める', () => {
+  for (const pace of ['teacher', 'auto', 'student']) {
+    const current = { ...meta, pace, month: 4 };
+    for (const [month, finished] of [[2, false], [4, false], [5, false], [2, true]]) {
+      assert.equal(room.catchUp({ month, finished }, current), pace !== 'student' && !finished && month === 2 ? 2 : 0);
+      assert.equal(room.canAdvance({ month, finished }, current), pace === 'student' && !finished && month === 2);
+    }
+  }
+  assert.equal(room.catchUp({ month: 11 }, { ...meta, pace: 'auto', month: 13 }), 1);
+});
+
+test('新しいルームの開始月と使える商品を決める', () => {
+  const options = { ...meta, now: 1, keepUntil: 2, month: undefined };
+  for (const pace of ['teacher', 'auto', 'student']) {
+    const initial = pace === 'student' ? 12 : 0;
+    assert.equal(room.newMeta({ ...options, pace }).month, initial);
+    assert.equal(room.newMeta({ ...options, pace, month: 2 }).month, 2);
+    for (const month of [-1, 1.5, 13, '2']) assert.equal(room.newMeta({ ...options, pace, month }).month, initial);
+  }
+  assert.equal(room.allowed(meta, 's_mirai'), true);
+  assert.equal(room.allowed(meta, 'unknown'), false);
+  assert.equal(room.allowed({ ...meta, products: { d_teiki: true } }, 's_mirai'), false);
+});
+
+test('月の配列で受け取った先生のニュースを object にして返す', () => {
+  const current = { ...meta, month: 1, forced: [['rate_up'], null, ['rate_down']] };
+  const currentMarket = market.generateMarket(current.seed, current.months, room.marketOptions(current));
+  const id = NEWS.find(tpl => !market.newsAt(currentMarket, 1).some(item => item.id === tpl.id)).id;
+  assert.deepEqual(room.addForced(current, id, currentMarket), {
+    ok: true, forced: { 0: ['rate_up'], 1: [id], 2: ['rate_down'] }
+  });
 });

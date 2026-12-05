@@ -6,6 +6,29 @@
   var data = node ? require('./data.js') : root.InvestLab.data;
   var rngLib = node ? require('./rng.js') : root.InvestLab.rng;
 
+  var MAX_FORCED = 3;
+
+  function normalizeForced(forced, months) {
+    var result = {};
+    if (!forced || typeof forced !== 'object') return result;
+    Object.keys(forced).forEach(function (month) {
+      if (!/^(0|[1-9][0-9]*)$/.test(month) || !(Number(month) < months)) return;
+      var value = forced[month];
+      if (!value || typeof value !== 'object') return;
+      var keys = Object.keys(value);
+      if (!Array.isArray(value) && !keys.every(function (key, i) { return key === String(i); })) return;
+      var ids = [];
+      keys.forEach(function (key) {
+        if (Array.isArray(value) && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length)) return;
+        var id = value[key];
+        if (ids.length < MAX_FORCED && ids.indexOf(id) === -1 &&
+            data.NEWS.some(function (tpl) { return tpl.id === id; })) ids.push(id);
+      });
+      if (ids.length) result[month] = ids;
+    });
+    return result;
+  }
+
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function roundTo(v, digits) { var p = Math.pow(10, digits || 0); return Math.round(v * p) / p; }
 
@@ -30,6 +53,32 @@
 
   function fill(text, name) { return text.split('{name}').join(name || ''); }
 
+  function appendNews(tpl, random, month, key, forced, items, evs, stocks) {
+    var k = random.next() < config.REVERSE_P
+      ? random.range(-0.8, 0.1)                           // 出ない、または逆に動く
+      : random.range(config.EFFECT_MIN, config.EFFECT_MAX);
+    var target = tpl.target === 'stock' ? random.pick(stocks) : null;
+    var variant = random.int(0, tpl.title.length - 1);
+    var e = tpl.effects || {};
+    var item = {
+      key: key,
+      id: tpl.id,
+      month: month,
+      category: tpl.category,
+      title: fill(tpl.title[variant], target && target.name),
+      body: fill(tpl.body[random.int(0, tpl.body.length - 1)], target && target.name),
+      tags: {
+        market: !!e.market,
+        sectors: e.sectors ? Object.keys(e.sectors) : [],
+        types: e.types ? Object.keys(e.types) : [],
+        productId: target ? target.id : null
+      }
+    };
+    if (forced) item.forced = true;
+    items.push(item);
+    evs.push({ tpl: tpl, k: k, targetId: target ? target.id : null });
+  }
+
   // seed: 種、months: 期間（月）。opts.debug が真なら、ニュースの効果も返す（テスト用）。
   // opts.forced は Phase 2 用（{ 月: [ニュースの id] } で先生がニュースを起こす）。
   function generateMarket(seed, months, opts) {
@@ -46,11 +95,6 @@
       var u = rNews.next();
       var count = u < config.NEWS_COUNT_P[0] ? 0 : (u < config.NEWS_COUNT_P[0] + config.NEWS_COUNT_P[1] ? 1 : 2);
       var chosen = [];
-      var forced = opts.forced && opts.forced[i - H];
-      if (forced) forced.forEach(function (id) {
-        var t = data.NEWS.filter(function (n) { return n.id === id; })[0];
-        if (t) chosen.push(t);
-      });
       var guard = 0;
       while (chosen.length < count && guard++ < 20) {
         var tpl = rNews.pick(data.NEWS);
@@ -59,31 +103,28 @@
       var items = [];
       var evs = [];
       chosen.forEach(function (tpl, j) {
-        var k = rNews.next() < config.REVERSE_P
-          ? rNews.range(-0.8, 0.1)                           // 出ない、または逆に動く
-          : rNews.range(config.EFFECT_MIN, config.EFFECT_MAX);
-        var target = tpl.target === 'stock' ? rNews.pick(stocks) : null;
-        var variant = rNews.int(0, tpl.title.length - 1);
-        var e = tpl.effects || {};
-        items.push({
-          key: (i - H) + '-' + j,
-          id: tpl.id,
-          month: i - H,
-          category: tpl.category,
-          title: fill(tpl.title[variant], target && target.name),
-          body: fill(tpl.body[rNews.int(0, tpl.body.length - 1)], target && target.name),
-          tags: {
-            market: !!e.market,
-            sectors: e.sectors ? Object.keys(e.sectors) : [],
-            types: e.types ? Object.keys(e.types) : [],
-            productId: target ? target.id : null
-          }
-        });
-        evs.push({ tpl: tpl, k: k, targetId: target ? target.id : null });
+        appendNews(tpl, rNews, i - H, (i - H) + '-' + j, false, items, evs, stocks);
       });
       news.push(items);
       events.push(evs);
     }
+
+    var debugEvents = opts.debug ? events.slice() : null;
+    var forced = normalizeForced(opts.forced, months);
+    Object.keys(forced).forEach(function (month) {
+      var index = H + Number(month);
+      var forcedEvents = [];
+      forced[month].forEach(function (id) {
+        if (news[index].some(function (item) { return item.id === id; })) return;
+        var tpl = data.NEWS.find(function (item) { return item.id === id; });
+        var random = rngLib.create(rngLib.derive(seed, 'forced:' + month + ':' + id));
+        appendNews(tpl, random, Number(month), month + '-f-' + id, true, news[index], forcedEvents, stocks);
+      });
+      // 表示順にかかわらず、値動きには同じ順番で効果を足す。
+      if (debugEvents) debugEvents[index] = events[index].concat(forcedEvents);
+      forcedEvents.sort(function (a, b) { return a.tpl.id < b.tpl.id ? -1 : 1; });
+      events[index] = events[index].concat(forcedEvents);
+    });
 
     // --- 金利（定期預金） ---
     var rates = [];
@@ -167,7 +208,7 @@
 
     var market = { seed: seed, months: months, history: H, prices: prices, news: news, earnings: earnings, rates: rates };
     if (opts.debug) {
-      market.debug = events.map(function (evs, i) {
+      market.debug = debugEvents.map(function (evs, i) {
         return evs.map(function (ev) { return { month: i - H, id: ev.tpl.id, k: ev.k, targetId: ev.targetId, tpl: ev.tpl }; });
       });
     }
@@ -236,6 +277,7 @@
   }
 
   var api = {
+    MAX_FORCED: MAX_FORCED, normalizeForced: normalizeForced,
     generateMarket: generateMarket, baseEffect: baseEffect, priceAt: priceAt, changePct: changePct,
     series: series, newsAt: newsAt, newsUpTo: newsUpTo, newsFor: newsFor, latestEarnings: latestEarnings
   };

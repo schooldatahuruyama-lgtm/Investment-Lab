@@ -91,6 +91,19 @@
     return Object.fromEntries(keys.map(function (key) { return [key, output(value[key])]; }));
   }
 
+  // Firebase は月のキーが並んでいると forced 全体も配列にして返す。
+  function metaOutput(path, value) {
+    var p = parts(path);
+    if (p.length === 3 && p[0] === 'rooms' && p[2] === 'meta' && value && Array.isArray(value.forced)) {
+      var forced = {};
+      value.forced.forEach(function (ids, month) {
+        if (ids !== null) forced[month] = ids;
+      });
+      return Object.assign({}, value, { forced: forced });
+    }
+    return value;
+  }
+
   function replace(value, path, next) {
     if (!path.length) return next;
     var key = path[0];
@@ -130,7 +143,7 @@
   function validMeta(value, old) {
     var required = ['owner', 'name', 'code', 'seed', 'months', 'cash', 'pace', 'month', 'createdAt', 'expiresAt'];
     if (!fields(value, required, ['products', 'forced', 'closed']) ||
-        room.validateMeta(output(value)).length) return false;
+        room.validateMeta(output(value)).some(function (error) { return error !== 'forced'; })) return false;
     if (old && (value.month < old.month || ['code', 'seed', 'months', 'cash'].some(function (key) {
       return value[key] !== old[key];
     }))) return false;
@@ -266,7 +279,7 @@
     }
     function read(current, path) {
       if (!canRead(current, auth, path)) throw failure('permission');
-      return output(at(current, parts(path)));
+      return metaOutput(path, output(at(current, parts(path))));
     }
     function storageChanged(event) {
       if (!event || event.key == null || event.key === demoKey) notify();
@@ -334,6 +347,28 @@
     }
     function set(path, value) { return update(Object.fromEntries([[path, value]])); }
 
+    async function change(path, fn) {
+      var p = parts(path);
+      for (var attempt = 0; attempt < 5; attempt++) {
+        var current = db();
+        var value = read(current, path);
+        var before = JSON.stringify(at(current, p));
+        var next = fn(value);
+        if (next === undefined) return value;
+        if (next === null) throw failure('invalid');
+        var written = await locked(function () {
+          if (JSON.stringify(at(db(), p)) !== before) return false;
+          write(Object.fromEntries([[path, next]]));
+          return true;
+        });
+        if (written) {
+          notify();
+          return next;
+        }
+      }
+      throw failure('network');
+    }
+
     return {
       signInAnonymously: async function () {
         loginVersion++;
@@ -358,7 +393,7 @@
       signOut: async function () { loginVersion++; saveAuth(null); },
       currentUser: function () { return publicUser(auth); },
       get: async function (path) { return read(db(), path); },
-      set: set, update: update, remove: function (path) { return set(path, null); }, watch: watch
+      set: set, change: change, update: update, remove: function (path) { return set(path, null); }, watch: watch
     };
   }
 
@@ -492,7 +527,7 @@
         '.json?auth=' + encodeURIComponent(idToken);
     }
 
-    async function database(method, path, value, signal, rejectedToken, loginToken) {
+    async function database(method, path, value, signal, rejectedToken, loginToken, headers) {
       var currentSession = userSession;
       var idToken = loginToken === undefined ? await token(rejectedToken, signal) : loginToken;
       var init = { method: method };
@@ -503,10 +538,13 @@
         init.headers = { 'Content-Type': 'application/json' };
       }
 
+      if (headers) init.headers = Object.assign({}, init.headers, headers);
+
       for (var attempt = 0; attempt < 2; attempt++) {
         if (currentSession !== userSession) throw failure('auth');
         if (signal && signal.aborted) throw failure('network');
         var response = await request(url(path, idToken), init);
+        if (headers && (response.ok || (headers['if-match'] && response.status === 412))) return response;
         if (response.ok) return method === 'GET' ? json(response) : undefined;
         if (response.status === 401 || response.status === 403) {
           var body;
@@ -520,6 +558,26 @@
         }
         throw failure(response.status >= 500 ? 'network' : 'invalid');
       }
+    }
+
+    async function change(path, fn) {
+      var currentSession = userSession;
+      for (var attempt = 0; attempt < 5; attempt++) {
+        if (currentSession !== userSession) throw failure('auth');
+        var response = await database('GET', path, undefined, undefined, undefined, undefined,
+          { 'X-Firebase-ETag': 'true' });
+        var etag = response.headers && response.headers.get('ETag');
+        if (!etag) throw failure('network');
+        var value = metaOutput(path, await json(response));
+        if (currentSession !== userSession) throw failure('auth');
+        var next = fn(value);
+        if (next === undefined) return value;
+        if (next === null) throw failure('invalid');
+        if (currentSession !== userSession) throw failure('auth');
+        var result = await database('PUT', path, next, undefined, undefined, undefined, { 'if-match': etag });
+        if (result.ok) return next;
+      }
+      throw failure('network');
     }
 
     async function signIn(method, payload, teacher) {
@@ -583,7 +641,7 @@
         var controller = new AbortController();
         pollRequest = controller;
         try {
-          var next = await database('GET', path, undefined, controller.signal, rejectedForPoll);
+          var next = metaOutput(path, await database('GET', path, undefined, controller.signal, rejectedForPoll));
           rejectedForPoll = undefined;
           if (stopped) return;
           var serialized = JSON.stringify(next);
@@ -646,7 +704,7 @@
               return;
             }
             failures = 0;
-            var nextValue = output(value);
+            var nextValue = metaOutput(path, output(value));
             last = JSON.stringify(nextValue);
             onValue(nextValue);
           }
@@ -695,12 +753,13 @@
       },
       signOut: async function () { checkConfig(); loginVersion++; saveAuth(null); },
       currentUser: function () { checkConfig(); return publicUser(auth); },
-      get: function (path) { return database('GET', path); },
+      get: async function (path) { return metaOutput(path, await database('GET', path)); },
       set: async function (path, value) {
         checkConfig();
         if (value === undefined) throw failure('invalid');
         return value === null ? database('DELETE', path) : database('PUT', path, value);
       },
+      change: change,
       update: async function (values) {
         checkConfig();
         if (!object(values) || Array.isArray(values)) throw failure('invalid');

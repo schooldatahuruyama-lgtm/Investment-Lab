@@ -28,7 +28,7 @@ async function setup(options = {}) {
   const { uid } = await teacher.signInTeacher('guide@example.invalid', 'abcdef');
   await other.signInTeacher('other@example.invalid', 'abcdef');
   const userA = await a.signInAnonymously();
-  const meta = room.newMeta({ owner: uid, name: '練習', code, seed: 1, months: 12, cash: 100000, pace: 'student', now: 1, keepUntil: 2 });
+  const meta = room.newMeta({ owner: uid, name: '練習', code, seed: 1, months: 12, cash: 100000, pace: 'student', month: 0, now: 1, keepUntil: 2 });
   const creation = { [p.code(code)]: { room: id }, [p.meta(id)]: meta, [p.teacherRoom(uid, id)]: true };
   return {
     teacher, other, a, aAuth, userA, uid, meta, creation, storage,
@@ -252,4 +252,41 @@ test('監視が残っている間は storage イベントの登録を保つ', as
     stopB();
   }
   assert.equal(registrations, 0);
+});
+
+test('メタデータの月と先生のニュースへの子の書きこみを検査する', async () => {
+  const { teacher, other, a, createRoom } = await setup();
+  await createRoom();
+  const path = p.meta(id);
+  await assert.rejects(a.set(path + '/month', 1), denied);
+  await assert.rejects(a.set(path + '/forced', { 0: ['rate_up'] }), denied);
+  await assert.rejects(a.set(path + '/forced/0', ['rate_up']), denied);
+  await assert.rejects(other.set(path + '/forced/0', ['rate_up']), denied);
+  await teacher.set(path + '/month', 1);
+  await assert.rejects(teacher.set(path + '/month', 0), denied);
+  await teacher.set(path + '/forced/0', ['rate_up']);
+  await assert.rejects(teacher.set(path + '/forced/0', 'rate_up'), denied);
+  await assert.rejects(teacher.set(path + '/forced/0', { 10: 'rate_up' }), denied);
+  await assert.rejects(teacher.set(path + '/forced/0/1', true), denied);
+  assert.deepEqual((await a.get(path)).forced, { 0: ['rate_up'] });
+});
+
+test('条件つき書きこみは競合後に最新の値でやり直し、set と同じ決まりを使う', async () => {
+  const { teacher, createRoom } = await setup();
+  await createRoom();
+  const path = p.meta(id);
+  const seen = [];
+  let competing;
+  const next = await teacher.change(path, meta => {
+    seen.push(meta.name);
+    if (seen.length === 1) competing = teacher.set(path + '/name', '別の名前');
+    return { ...meta, name: meta.name + 'を更新' };
+  });
+  await competing;
+  assert.deepEqual(seen, ['練習', '別の名前']);
+  assert.equal(next.name, '別の名前を更新');
+  assert.deepEqual(await teacher.get(path), next);
+  await assert.rejects(teacher.change(path, meta => ({ ...meta, name: ' ' })), denied);
+  await assert.rejects(teacher.change(path, () => null), { code: 'invalid' });
+  assert.deepEqual(await teacher.get(path), next);
 });
