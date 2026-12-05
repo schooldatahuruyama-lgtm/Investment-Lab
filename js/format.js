@@ -32,9 +32,14 @@
     return side === 'buy' ? '買うことができませんでした。' : side === 'sell' ? '売ることができませんでした。' : '取引できませんでした。';
   }
 
+  function shouldReloadOnUpdate({ hadController, interacted, lastReload, now }) {
+    return hadController && !interacted && (!Number.isFinite(lastReload) || now - lastReload > 10000);
+  }
+
   var api = {
     yen: yen, price: price, signYen: signYen, change: change, monthLabel: monthLabel,
-    signPct: signPct, riskWord: riskWord, periodLabel: periodLabel, cashLabel: cashLabel, errorText: errorText
+    signPct: signPct, riskWord: riskWord, periodLabel: periodLabel, cashLabel: cashLabel, errorText: errorText,
+    shouldReloadOnUpdate: shouldReloadOnUpdate
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.InvestLab = Object.assign(root.InvestLab || {}, { format: api });

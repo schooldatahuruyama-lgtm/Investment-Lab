@@ -1,7 +1,7 @@
 // アプリのファイルと読みこんだフォントを保存し、オフラインでも開けるようにする。
 'use strict';
 
-const VERSION = '2026-12-04-5969608a60';
+const VERSION = '2026-12-05-9c9538fc43';
 const CACHE_PREFIX = 'investlab-';
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 const FONT_CACHE = 'investlab-fonts-v1';
@@ -29,10 +29,6 @@ const PRECACHE = [
   'js/teacher.js',
   'js/app.js'
 ];
-
-function shouldSkipWaiting(registration) {
-  return !registration?.active;
-}
 
 function appEntry(url, scope) {
   const target = new URL(url);
@@ -100,9 +96,7 @@ if (typeof self !== 'undefined') {
   self.addEventListener('install', (event) => {
     event.waitUntil(caches.open(CACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE.map((path) => new Request(path, { cache: 'reload' }))))
-      .then(() => {
-        if (shouldSkipWaiting(self.registration)) return self.skipWaiting();
-      }));
+      .then(() => self.skipWaiting()));
   });
 
   self.addEventListener('activate', (event) => {
@@ -158,4 +152,4 @@ if (typeof self !== 'undefined') {
   });
 }
 
-if (typeof module !== 'undefined') module.exports = { VERSION, PRECACHE, appEntry, isAppEntry, shouldSkipWaiting };
+if (typeof module !== 'undefined') module.exports = { VERSION, PRECACHE, appEntry, isAppEntry };

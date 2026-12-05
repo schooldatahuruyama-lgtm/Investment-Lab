@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { readdirSync, readFileSync, statSync } = require('node:fs');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
-const { VERSION, PRECACHE, isAppEntry, shouldSkipWaiting } = require('../sw.js');
+const { VERSION, PRECACHE, isAppEntry } = require('../sw.js');
+const { shouldReloadOnUpdate } = require('../js/format.js');
 
 const root = path.resolve(__dirname, '..');
 const read = (file) => readFileSync(path.join(root, file), 'utf8');
@@ -15,18 +16,31 @@ test('VERSION に事前キャッシュの現在のハッシュが入っている
   assert.equal(VERSION.slice(-10), stampHash(root, PRECACHE).slice(0, 10), 'npm run stamp を実行する');
 });
 
-test('稼働中の Service Worker がない場合だけ待機を省く', () => {
-  assert.equal(shouldSkipWaiting({ active: null }), true);
-  assert.equal(shouldSkipWaiting({ active: {} }), false);
-  assert.equal(shouldSkipWaiting(undefined), true);
-});
-
-test('install では稼働中の版がないときだけ skipWaiting を呼ぶ', () => {
+test('install は事前キャッシュの完了後に skipWaiting を無条件で 1 回呼ぶ', () => {
   const worker = read('sw.js');
   const install = worker.match(/self\.addEventListener\('install',[\s\S]*?^  \}\);/m)?.[0];
   assert.ok(install);
   assert.equal([...worker.matchAll(/\bskipWaiting\s*\(/g)].length, 1);
-  assert.match(install, /if \(shouldSkipWaiting\(self\.registration\)\) return self\.skipWaiting\(\);/);
+  assert.match(install, /\.then\(\(cache\) => cache\.addAll\([^\n]+\)\)\s*\.then\(\(\) => self\.skipWaiting\(\)\)/);
+});
+
+test('更新時は操作前に限り、前回の読み込み直しから 10 秒を超えたら読み込み直す', () => {
+  const state = { hadController: true, interacted: false, lastReload: null, now: 20000 };
+  assert.equal(shouldReloadOnUpdate(state), true);
+  assert.equal(shouldReloadOnUpdate({ ...state, hadController: false }), false);
+  assert.equal(shouldReloadOnUpdate({ ...state, interacted: true }), false);
+  for (const lastReload of [20000, 10001, 10000, 20001]) {
+    assert.equal(shouldReloadOnUpdate({ ...state, lastReload }), false, String(lastReload));
+  }
+  for (const lastReload of [9999, NaN, '15000']) {
+    assert.equal(shouldReloadOnUpdate({ ...state, lastReload }), true, String(lastReload));
+  }
+});
+
+test('生徒と先生のページは controllerchange で共通の読み込み直し判定を使う', () => {
+  for (const file of ['js/app.js', 'js/teacher.js']) {
+    assert.match(read(file), /serviceWorker\.addEventListener\('controllerchange',[\s\S]*?\.shouldReloadOnUpdate\(/, file);
+  }
 });
 
 test('スコープ直下の入口だけをアプリのページとして扱う', () => {

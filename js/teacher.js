@@ -447,6 +447,23 @@
   });
   if ('serviceWorker' in navigator &&
       (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    var hadController = Boolean(navigator.serviceWorker.controller);
+    var interacted = false;
+    ['pointerdown', 'keydown', 'input'].forEach(function (type) {
+      root.addEventListener(type, function () { interacted = true; }, { capture: true, once: true });
+    });
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      var now = Date.now();
+      try {
+        var storage = root.sessionStorage;
+        var lastReload = Number(storage.getItem('investlab.updated') ?? NaN);
+        if (!root.InvestLab.format.shouldReloadOnUpdate({ hadController, interacted, lastReload, now })) return;
+        storage.setItem('investlab.updated', String(now));
+      } catch {
+        return;
+      }
+      location.reload();
+    }, { once: true });
     root.addEventListener('load', async function () {
       try {
         await navigator.serviceWorker.register('sw.js');
