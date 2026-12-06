@@ -1,0 +1,92 @@
+/* DESIGN.md（Stripe 風の規則・案）を、今の css/app.css の上に重ねて見るためのもの。
+   モックアップだけで使う。承認されたら、この中身を css/app.css に入れる。 */
+:root {
+  --bg: #f6f9fc;
+  --card: #ffffff;
+  --soft: #f6f9fc;
+  --ink: #0d253d;
+  --ink-2: #273951;
+  --sub: #55647c;
+  --line: #e3e8ee;
+  --line-input: #7c93b0;
+  --accent: #533afd;
+  --accent-press: #2e2b8c;
+  --accent-deep: #4434d4;
+  --accent-soft: #eeecff;
+  --navy: #1c1e54;
+  --flat: #55647c;
+  --buy: #533afd;
+  --radius: 12px;
+  --shadow-1: 0 1px 3px rgba(0, 55, 112, .08);
+  --shadow-2: 0 8px 24px rgba(0, 55, 112, .08), 0 2px 6px rgba(0, 55, 112, .04);
+}
+
+/* ---- 全体のわく ---- */
+.brand { color: var(--ink); letter-spacing: 0; }
+.nav button[aria-current="page"] { color: var(--accent); }
+@media (min-width: 900px) {
+  .nav button { border-radius: 8px; }
+  .nav button[aria-current="page"] { color: var(--accent-deep); }
+}
+
+/* ---- カード ---- */
+.card, .lesson-card { border: 1px solid var(--line); box-shadow: var(--shadow-1); }
+.card { padding: 24px; }
+@media (max-width: 520px) { .card { padding: 16px; } }
+.page-title { letter-spacing: -.01em; line-height: 1.3; }
+.notice { border-radius: 8px; }
+
+/* ---- ボタン ---- */
+.btn { border-radius: 9999px; border-color: var(--accent); color: var(--accent); padding: 8px 20px; font-weight: 700; }
+.btn-primary, .btn-buy { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:active, .btn-buy:active { background: var(--accent-press); border-color: var(--accent-press); }
+.btn-sell { border-color: var(--sell); color: var(--sell); }
+.btn-ghost { border-color: transparent; color: var(--accent); }
+.btn-big { padding: 10px 28px; }
+
+/* ---- 数字 ---- */
+.hero-value { font-size: 44px; font-weight: 400; line-height: 1.15; letter-spacing: -.02em; }
+.hero-value small { font-weight: 400; letter-spacing: 0; }
+@media (max-width: 520px) { .hero-value { font-size: 36px; } }
+.detail-price { font-weight: 400; letter-spacing: -.02em; }
+.stat-value, .row-price { font-weight: 700; }
+
+/* ---- 一覧 ---- */
+button.row:hover { background: var(--soft); }
+.chip { background: #eef1f6; color: var(--ink-2); padding: 2px 12px; }
+.chip .dot, .group-title .dot, .stack-swatch { border-radius: 4px; }
+.risk i.on { background: var(--sub); }
+
+/* ---- グラフ ---- */
+.chart-grid { stroke: var(--line); }
+.chart-tip { background: var(--navy); box-shadow: var(--shadow-2); }
+.stack-bar { border-radius: 4px; }
+
+/* ---- 売買の画面 ---- */
+.overlay { background: rgba(13, 37, 61, .45); }
+.sheet { border-radius: 12px 12px 0 0; box-shadow: var(--shadow-2); padding: 24px 24px calc(24px + env(safe-area-inset-bottom)); }
+@media (min-width: 700px) { .sheet { border-radius: 12px; } }
+@media (max-width: 520px) { .sheet { padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); } }
+.qty input, .input, textarea, .csv-box { border-color: var(--line-input); border-radius: 6px; }
+.qty input:focus, .input:focus, textarea:focus { border-color: var(--accent); outline: 3px solid var(--accent); outline-offset: 2px; }
+.qty .btn { border-radius: 9999px; border-color: var(--line-input); color: var(--ink); }
+.calc, .outcome { background: var(--soft); border-radius: 8px; }
+.reason, .choice > span, .check > span { border-color: var(--line-input); border-radius: 6px; }
+.reason:has(input:checked), .choice input:checked + span, .check input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-deep); }
+.toast { background: var(--navy); box-shadow: var(--shadow-2); }
+.side { border-radius: 4px; }
+.quote { color: var(--ink-2); }
+
+/* ---- まなぶ ---- */
+.lesson-no { color: var(--accent-deep); }
+.point { border-radius: 8px; }
+.point::before { color: var(--accent-deep); font-weight: 700; }
+.glossary dd { color: var(--ink-2); }
+
+/* ---- フォーカス ---- */
+.choice input:focus-visible + span, .check input:focus-visible + span, .btn:focus-visible, .row:focus-visible, .nav button:focus-visible, .lesson-card:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* ---- バッジと注意書き ---- */
+.badge-real { border-color: var(--accent); color: var(--accent); }
+.badge-fiction { border-color: var(--line-input); color: var(--ink-2); }
+.source-note, .event { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; }
