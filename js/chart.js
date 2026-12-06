@@ -145,11 +145,13 @@
       g.appendChild(tx);
     });
 
-    if (opts.startIndex !== undefined && opts.startIndex > 0 && opts.startIndex < n) {
+    if (opts.startIndex !== undefined && opts.startIndex >= 0 && opts.startIndex < n) {
       var sx = x(opts.startIndex);
       g.appendChild(svg('line', { x1: sx, x2: sx, y1: 0, y2: h, class: 'chart-start' }));
-      var st = svg('text', { x: sx + 4, y: 10, class: 'chart-axis' });
-      st.textContent = '開始';
+      var startLabel = '開始';
+      var fitsRight = sx + 4 + textWidth(startLabel) <= w;
+      var st = svg('text', { x: fitsRight ? sx + 4 : sx - 4, y: 10, 'text-anchor': fitsRight ? 'start' : 'end', class: 'chart-axis' });
+      st.textContent = startLabel;
       g.appendChild(st);
     }
     if (opts.baseline) {

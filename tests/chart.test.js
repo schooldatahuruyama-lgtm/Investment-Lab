@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { scale, linePath, shortYen, tickLabels, textWidth, leftMargin, fitLabel, topMargin, baselineLabelY } = require('../js/chart.js');
+const { scale, linePath, shortYen, tickLabels, textWidth, leftMargin, fitLabel, topMargin, baselineLabelY, renderLine } = require('../js/chart.js');
 
 test('目盛りは有限の値で昇順に並び、データの範囲をおおう', () => {
   const { ticks } = scale([1000000, 1004000], 120);
@@ -57,6 +57,40 @@ test('左余白が上限に達したときだけ 99.95万 をちぢめる', () =
 test('上の余白は基準線があれば 24、なければ 14', () => {
   assert.equal(topMargin(true), 24);
   assert.equal(topMargin(false), 14);
+});
+
+test('最初・まん中・最後の点で「開始」の文字がグラフの内側に収まる', (t) => {
+  function element() {
+    return {
+      attrs: {},
+      children: [],
+      classList: { add() {} },
+      setAttribute(name, value) { this.attrs[name] = String(value); },
+      appendChild(child) { this.children.push(child); },
+      addEventListener() {},
+    };
+  }
+  globalThis.document = { createElement: element, createElementNS: element };
+  t.after(() => { delete globalThis.document; });
+  const points = [100, 110, 120].map((value, index) => ({ label: String(index), value }));
+  for (const startIndex of [0, 1, 2]) {
+    const chart = element();
+    chart.clientWidth = 260;
+    renderLine(chart, { points, startIndex });
+    const [plot] = chart.children[0].children;
+    const startLine = plot.children.find(({ attrs }) => attrs.class === 'chart-start');
+    const label = plot.children.find((child) => child.textContent === '開始');
+    const plotWidth = Number(plot.children.find(({ attrs }) => attrs.fill === 'transparent').attrs.width);
+    const lineX = Number(startLine.attrs.x1);
+    const labelX = Number(label.attrs.x);
+    const width = textWidth(label.textContent);
+    const anchor = startIndex === 2 ? 'end' : 'start';
+    assert.equal(lineX, startIndex * plotWidth / 2);
+    assert.equal(label.attrs['text-anchor'], anchor);
+    assert.equal(labelX, lineX + (anchor === 'end' ? -4 : 4));
+    const left = anchor === 'end' ? labelX - width : labelX;
+    assert.ok(left >= 0 && left + width <= plotWidth);
+  }
 });
 
 test('基準線が目盛りの中にあれば文字を線の上に書く', () => {

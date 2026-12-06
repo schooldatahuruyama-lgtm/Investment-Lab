@@ -41,6 +41,15 @@ test('ボタンの角は 9999px', () => {
     selector.trim() === '.btn' && /\bborder-radius:\s*9999px\s*;/.test(declarations)));
 });
 
+test('使えないボタンには不透明度を指定しない', () => {
+  const disabledRules = rules.filter(([, selector]) =>
+    selector.split(',').some((part) => part.trim() === '.btn:disabled'));
+  assert.ok(disabledRules.length > 0);
+  for (const [, , declarations] of disabledRules) {
+    assert.doesNotMatch(declarations, /(?:^|;)\s*opacity\s*:/i);
+  }
+});
+
 test('えらんだ選択肢のふちと文字にデザインの色が指定されている', () => {
   for (const name of ['.choice input:checked + span', '.check input:checked + span', '.reason:has(input:checked)']) {
     assert.ok(rules.some(([, selector, declarations]) =>
@@ -95,6 +104,7 @@ test('文字と背景、入力欄のふちと背景のコントラスト比を�
   const pairs = [
     ['--ink', '--card', 4.5],
     ['--sub', '--bg', 4.5],
+    ['--sub', '--line', 4.5],
     ['--accent', '--card', 4.5],
     ['--accent-deep', '--accent-soft', 4.5],
     ['--card', '--navy', 4.5],
